@@ -336,6 +336,32 @@ class ApiService {
     }
   }
 
+  /// Submits a 1–5 star rating for a vendor. Returns the server's response
+  /// (`new_rating`, `is_suspended`) or null when the call failed.
+  static Future<Map<String, dynamic>?> rateVendor({
+    required int vendorId,
+    required double rating,
+  }) async {
+    if (vendorId <= 0) return null;
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/vendors/$vendorId/rate'),
+            headers: _headers(),
+            body: jsonEncode({"rating": rating}),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      debugPrint("rateVendor HTTP ${response.statusCode}: ${response.body}");
+    } catch (e) {
+      debugPrint("rateVendor error: $e");
+    }
+    return null;
+  }
+
   /// Fetches real walking street route coordinates from the free public OSRM Walking API.
   ///
   /// Besides the polyline, the result carries turn-by-turn `steps` — each with

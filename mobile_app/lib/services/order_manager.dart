@@ -10,6 +10,7 @@ import 'session_service.dart';
 class MysteryBoxOrder {
   final int dealId;
   final int studentId;
+  final int vendorId;
   final int? orderId;
   final String vendorName;
   final String shopCategory;
@@ -27,6 +28,7 @@ class MysteryBoxOrder {
   MysteryBoxOrder({
     required this.dealId,
     required this.studentId,
+    this.vendorId = 0,
     this.orderId,
     required this.vendorName,
     required this.shopCategory,
@@ -125,6 +127,7 @@ class OrderManager extends ChangeNotifier {
     return MysteryBoxOrder(
       dealId: (data['deal_id'] as num?)?.toInt() ?? 0,
       studentId: (data['student_id'] as num?)?.toInt() ?? 0,
+      vendorId: (data['vendor_id'] as num?)?.toInt() ?? 0,
       orderId: (data['id'] as num?)?.toInt(),
       vendorName: data['vendor_name'] as String? ?? 'Mystery Box Partner',
       shopCategory: data['shop_category'] as String? ?? 'Surplus',
@@ -151,6 +154,7 @@ class OrderManager extends ChangeNotifier {
         _orders[i] = MysteryBoxOrder(
           dealId: o.dealId,
           studentId: o.studentId,
+          vendorId: o.vendorId,
           orderId: o.orderId,
           vendorName: o.vendorName,
           shopCategory: o.shopCategory,

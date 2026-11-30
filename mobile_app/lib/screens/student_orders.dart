@@ -111,6 +111,10 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
       "Friendly Staff"
     ];
     final Set<String> selectedTags = {"Fresh & Delicious", "Huge Savings"};
+    bool isSubmitting = false;
+    // Captured before the dialog opens so the snackbar can be shown after the
+    // async rating call without touching a BuildContext across an await.
+    final messenger = ScaffoldMessenger.of(context);
 
     showDialog(
       context: context,
@@ -198,24 +202,55 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
               child: const Text("Skip"),
             ),
             ElevatedButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: _tealPrimary,
-                    content: Text(
-                      "⭐ Thank you! Your $selectedRating-star review builds campus food rescue trust.",
-                      style: GoogleFonts.inter(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                );
-              },
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      final navigator = Navigator.of(ctx);
+                      setRatingState(() {
+                        isSubmitting = true;
+                      });
+
+                      // Persist the rating on the vendor row — the average and
+                      // the auto-suspend rule live on the server.
+                      final result = await ApiService.rateVendor(
+                        vendorId: order.vendorId,
+                        rating: selectedRating.toDouble(),
+                      );
+                      if (!mounted) return;
+
+                      setRatingState(() {
+                        isSubmitting = false;
+                      });
+                      navigator.pop();
+
+                      final wasSubmitted = result != null && result["success"] == true;
+                      final newRating =
+                          (result?["new_rating"] as num?)?.toStringAsFixed(1) ??
+                              selectedRating.toString();
+                      messenger.showSnackBar(
+                        SnackBar(
+                          backgroundColor: wasSubmitted ? _tealPrimary : Colors.red.shade700,
+                          content: Text(
+                            wasSubmitted
+                                ? "⭐ Thanks! ${order.vendorName} is now rated $newRating / 5."
+                                : "Couldn't submit your rating. Please try again.",
+                            style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      );
+                    },
               style: ElevatedButton.styleFrom(
                 backgroundColor: _tealPrimary,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
-              child: const Text("Submit Review"),
+              child: isSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Text("Submit Review"),
             ),
           ],
         ),

@@ -30,6 +30,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   bool _isLoading = false;
   bool _isAiCurating = false;
 
+  // Live orders pulled from /deals/orders/vendor/me — the server is the truth.
+  List<Map<String, dynamic>> _vendorOrders = [];
+  bool _ordersLoading = false;
+
   // Selected surplus item photos (Used by AI to analyze, but hidden from customers)
   final List<Map<String, String>> _surplusItemPhotos = [
     {
@@ -548,6 +552,23 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _loadVendorOrders();
+  }
+
+  /// Loads this store's real orders (pending handovers first) from the API.
+  Future<void> _loadVendorOrders() async {
+    setState(() => _ordersLoading = true);
+    final orders = await ApiService.getMyVendorOrders();
+    if (!mounted) return;
+    setState(() {
+      _vendorOrders = orders.whereType<Map<String, dynamic>>().toList();
+      _ordersLoading = false;
+    });
+  }
+
+  @override
   void dispose() {
     _originalValueController.dispose();
     _startPriceController.dispose();
@@ -629,6 +650,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                 ],
               ),
             ),
+
+            const SizedBox(height: 16),
+
+            _buildLiveOrdersCard(),
 
             const SizedBox(height: 16),
 
@@ -1104,6 +1129,164 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Live orders for this store, straight from the server. Pending handovers
+  /// come first so staff see exactly who is waiting at the counter.
+  Widget _buildLiveOrdersCard() {
+    final pending = _vendorOrders
+        .where((o) =>
+            o['is_collected'] != true &&
+            (o['status'] as String? ?? '') != 'CANCELLED')
+        .toList();
+    final collected =
+        _vendorOrders.where((o) => o['is_collected'] == true).toList();
+    final revenue = collected.fold<double>(
+      0,
+      (sum, o) => sum + ((o['paid_price'] as num?)?.toDouble() ?? 0),
+    );
+    final visible = [...pending, ...collected].take(8).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey[200]!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded,
+                  color: Color(0xFF006C5B), size: 22),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  "Live Orders",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Refresh orders',
+                onPressed: _ordersLoading ? null : _loadVendorOrders,
+                icon: _ordersLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Color(0xFF006C5B)),
+                      )
+                    : const Icon(Icons.refresh_rounded,
+                        color: Color(0xFF006C5B), size: 20),
+              ),
+            ],
+          ),
+          Text(
+            "${pending.length} waiting for handover • ₹${revenue.toStringAsFixed(0)} collected",
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          if (visible.isEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              _ordersLoading
+                  ? "Loading orders…"
+                  : "No student orders yet. New reservations appear here automatically.",
+              style:
+                  TextStyle(fontSize: 12.5, color: Colors.grey[700], height: 1.3),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            ...visible.map(_buildVendorOrderRow),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVendorOrderRow(Map<String, dynamic> order) {
+    final collected = order['is_collected'] == true;
+    final status = (order['status'] as String? ?? 'PAID').toUpperCase();
+    final paid = (order['paid_price'] as num?)?.toDouble() ?? 0;
+    final code = order['pickup_code'] as String? ?? '—';
+    final student = order['student_name'] as String? ?? 'Campus Student';
+    final title = order['deal_title'] as String? ?? 'Surplus Box';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: collected
+                  ? const Color(0xFFE8F5E9)
+                  : const Color(0xFFFFF3E0),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              collected
+                  ? Icons.check_circle_outline_rounded
+                  : Icons.pending_actions_rounded,
+              size: 18,
+              color: collected
+                  ? const Color(0xFF2E7D32)
+                  : const Color(0xFFFF8C42),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  student,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 13.5),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  "$title • ₹${paid.toStringAsFixed(0)}",
+                  style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  code,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.1,
+                    color: Color(0xFF006C5B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: collected
+                  ? const Color(0xFFE8F5E9)
+                  : const Color(0xFFFFF3E0),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              status,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                color: collected
+                    ? const Color(0xFF2E7D32)
+                    : const Color(0xFFE65100),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
