@@ -43,3 +43,6 @@ PRD.md
 
 # Scratch demo screenshots (curated copies live in docs/)
 screenshots/
+
+# Local server logs
+*.log
