@@ -68,7 +68,9 @@ class Order(Base):
     student_id = Column(Integer, ForeignKey("students.id"), index=True)
     vendor_id = Column(Integer, ForeignKey("vendors.id"), index=True)
 
-    pickup_code = Column(String, unique=True, index=True)
+    # Short 4-digit code, unique per vendor among live orders only
+    # (see routers/deals.py::_new_pickup_code). Not globally unique.
+    pickup_code = Column(String, index=True)
     status = Column(String, default="PAID")  # RESERVED, PAID, COLLECTED, CANCELLED
     paid_price = Column(Float)
     original_value = Column(Float)
@@ -76,6 +78,9 @@ class Order(Base):
 
     reserved_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     collected_at = Column(DateTime(timezone=True), nullable=True)
+    # Set when the customer cancels a not-yet-collected box (full refund).
+    # A cancelled order releases its stock and its 4-digit code.
+    cancelled_at = Column(DateTime(timezone=True), nullable=True)
 
     deal = relationship("Deal", backref="orders")
     student = relationship("Student", backref="orders")

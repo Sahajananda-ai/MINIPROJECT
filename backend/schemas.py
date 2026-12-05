@@ -69,9 +69,18 @@ class DealResponse(DealBase):
 
 class DealWithVendorResponse(DealResponse):
     vendor: VendorResponse
+    distance_m: Optional[float] = Field(
+        None,
+        description="Straight-line metres from the supplied (lat, lng); null when no location was sent",
+    )
 
     class Config:
         from_attributes = True
+
+# --- VENDOR LISTING MANAGEMENT ---
+class DealVisibilityUpdate(BaseModel):
+    is_active: bool = Field(..., description="true = live in the customer feed, false = paused")
+
 
 # --- RESERVATION SCHEMAS ---
 class ReserveRequest(BaseModel):

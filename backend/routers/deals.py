@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
-from typing import List
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Query
+from typing import List, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import func, select
+from sqlalchemy import func, select, cast
 from sqlalchemy.exc import IntegrityError
+from geoalchemy2 import Geography
 from datetime import datetime, timezone, timedelta
 import secrets
 import time
@@ -20,6 +21,11 @@ router = APIRouter(
 
 # How long a reservation hold lasts (matches the client-side checkout countdown)
 LOCK_TTL_SECONDS = 300
+
+# Hyperlocal feed defaults: the app advertises a 2 km radius, so that is the
+# default the API enforces when coordinates are supplied.
+DEFAULT_RADIUS_METERS = 2000
+MAX_RADIUS_METERS = 20000
 
 
 def locks_key(deal_id: int) -> str:
@@ -102,30 +108,82 @@ def create_deal(
     
     return new_deal
 
+def _origin_point(lat: float, lng: float):
+    """The customer's location as a PostGIS point (longitude first, SRID 4326)."""
+    return func.ST_SetSRID(func.ST_MakePoint(lng, lat), 4326)
+
+
 @router.get("/active", response_model=List[schemas.DealWithVendorResponse])
-def get_active_deals(db: Session = Depends(get_db)):
+def get_active_deals(
+    lat: Optional[float] = Query(None, ge=-90, le=90, description="Customer latitude"),
+    lng: Optional[float] = Query(None, ge=-180, le=180, description="Customer longitude"),
+    radius: int = Query(
+        DEFAULT_RADIUS_METERS,
+        ge=100,
+        le=MAX_RADIUS_METERS,
+        description="Search radius in metres around (lat, lng)",
+    ),
+    db: Session = Depends(get_db),
+):
     """
     Active, in-stock deals with the vendor's coordinates and the LIVE decayed
     price. The client must render `current_price` (the price actually charged),
     not `start_price`.
+
+    With `lat` + `lng` this is a true hyperlocal feed: PostGIS returns only
+    shops inside `radius` metres (default 2 km), nearest first, each carrying
+    `distance_m`. Without coordinates it falls back to the old behaviour — every
+    active box, soonest closing first — so the app still works when location
+    permission is denied.
     """
     now = datetime.now(timezone.utc)
-    
-    active_deals = db.query(models.Deal).filter(
+    has_origin = lat is not None and lng is not None
+
+    live_filters = (
         models.Deal.is_active == True,
         models.Deal.closing_time > now,
-        models.Deal.quantity > 0
-    ).order_by(models.Deal.closing_time.asc()).all()
-    
+        models.Deal.quantity > 0,
+    )
+
+    if has_origin:
+        origin = _origin_point(lat, lng)
+        distance = func.ST_Distance(
+            cast(models.Vendor.location, Geography),
+            cast(origin, Geography),
+        )
+        rows = (
+            db.query(models.Deal, distance.label("distance_m"))
+            .join(models.Vendor, models.Deal.vendor_id == models.Vendor.id)
+            .filter(
+                *live_filters,
+                func.ST_DWithin(
+                    cast(models.Vendor.location, Geography),
+                    cast(origin, Geography),
+                    radius,
+                ),
+            )
+            .order_by(distance.asc())
+            .all()
+        )
+    else:
+        rows = [
+            (deal, None)
+            for deal in db.query(models.Deal)
+            .filter(*live_filters)
+            .order_by(models.Deal.closing_time.asc())
+            .all()
+        ]
+
     results = []
-    for deal in active_deals:
+    for deal, distance_m in rows:
         vendor = deal.vendor
-        lng, lat = _lng_lat(vendor.location, db, vendor.id)
+        lng, vlat = _lng_lat(vendor.location, db, vendor.id)  # noqa: F841 (lng reused as longitude below)
         current_price = decay_pricing.calculate_decay_price(deal)
 
         results.append({
             **{k: v for k, v in deal.__dict__.items() if k != "_sa_instance_state"},
             "current_price": current_price,
+            "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
             "discount_percent": (
                 round(((deal.original_value - current_price) / deal.original_value) * 100)
                 if deal.original_value and deal.original_value > 0 else 0
@@ -138,7 +196,7 @@ def get_active_deals(db: Session = Depends(get_db)):
                 "rating": vendor.rating,
                 "is_suspended": vendor.is_suspended,
                 "longitude": lng,
-                "latitude": lat,
+                "latitude": vlat,
             }
         })
     
@@ -174,6 +232,111 @@ def _lng_lat(location, db: Session, vendor_id: int):
         return lng, lat
     except Exception:
         return None, None
+
+def _vendor_deal_payload(deal: models.Deal, orders_count: int) -> dict:
+    """One listing as the vendor's control panel needs it."""
+    now = datetime.now(timezone.utc)
+    closing = deal.closing_time
+    if closing and closing.tzinfo is None:
+        closing = closing.replace(tzinfo=timezone.utc)
+    return {
+        "id": deal.id,
+        "title": deal.title,
+        "image_url": deal.image_url,
+        "shop_category": deal.vendor.shop_category if deal.vendor else None,
+        "original_value": deal.original_value,
+        "start_price": deal.start_price,
+        "min_price": deal.min_price,
+        "current_price": decay_pricing.calculate_decay_price(deal),
+        "quantity": deal.quantity,
+        "orders_count": orders_count,
+        "is_active": deal.is_active,
+        "expired": bool(closing and closing <= now),
+        "closing_time": closing.isoformat().replace("+00:00", "Z") if closing else None,
+    }
+
+
+def _order_counts(db: Session, vendor_id: int) -> dict:
+    """{deal_id: orders} for one shop, in a single grouped query."""
+    rows = (
+        db.query(models.Order.deal_id, func.count(models.Order.id))
+        .filter(models.Order.vendor_id == vendor_id)
+        .group_by(models.Order.deal_id)
+        .all()
+    )
+    return {deal_id: count for deal_id, count in rows}
+
+
+@router.get("/mine", response_model=List[dict])
+def get_my_deals(db: Session = Depends(get_db), user: dict = Depends(require_vendor)):
+    """Every listing this shop has published, newest first.
+
+    This is what makes a listing manageable after it is created: live decayed
+    price, boxes left, how many actually sold, and whether it is paused.
+    """
+    vendor_id = user["id"]
+    deals = (
+        db.query(models.Deal)
+        .filter(models.Deal.vendor_id == vendor_id)
+        .order_by(models.Deal.created_at.desc())
+        .all()
+    )
+    counts = _order_counts(db, vendor_id)
+    return [_vendor_deal_payload(deal, counts.get(deal.id, 0)) for deal in deals]
+
+
+@router.patch("/{deal_id}", response_model=dict)
+@router.post("/{deal_id}/visibility", response_model=dict)
+def set_deal_visibility(
+    deal_id: int,
+    request: schemas.DealVisibilityUpdate,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_vendor),
+):
+    """Pause or resume one of this shop's listings.
+
+    Pausing removes the box from the customer feed immediately without touching
+    orders that are already paid — those customers still collect normally.
+    Scoped to the signed token, so a vendor can never pause another shop's box.
+    """
+    vendor_id = user["id"]
+    deal = (
+        db.query(models.Deal)
+        .filter(models.Deal.id == deal_id, models.Deal.vendor_id == vendor_id)
+        .with_for_update()
+        .first()
+    )
+    if deal is None:
+        raise HTTPException(status_code=404, detail="Listing not found for this shop")
+
+    now = datetime.now(timezone.utc)
+    closing = deal.closing_time
+    if closing and closing.tzinfo is None:
+        closing = closing.replace(tzinfo=timezone.utc)
+
+    if request.is_active:
+        if closing and closing <= now:
+            raise HTTPException(
+                status_code=400,
+                detail="This listing has already closed. Publish a new box instead.",
+            )
+        if (deal.quantity or 0) <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Every box in this batch sold out. Publish a new box instead.",
+            )
+
+    deal.is_active = request.is_active
+    db.commit()
+    db.refresh(deal)
+
+    counts = _order_counts(db, vendor_id)
+    return {
+        "success": True,
+        "message": "Listing is live again." if request.is_active else "Listing paused — hidden from customers.",
+        "deal": _vendor_deal_payload(deal, counts.get(deal.id, 0)),
+    }
+
 
 @router.post("/reserve", response_model=schemas.ReserveResponse)
 def reserve_deal(
@@ -261,13 +424,27 @@ def reserve_deal(
     )
 
 
-# Stronger, unguessable pickup codes: 8 chars of Crockford-style base32 (~36 bits)
-_PICKUP_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
-
-
-def _new_pickup_code(deal_id: int) -> str:
-    suffix = "".join(secrets.choice(_PICKUP_ALPHABET) for _ in range(8))
-    return f"SB-{suffix}"
+# Short, speakable pickup codes: four digits the customer reads out at the
+# counter. A code only has to be unique among the *live* orders at one store
+# (verification is scoped by vendor), so 9,000 combinations are plenty.
+def _new_pickup_code(db: Session, vendor_id: int) -> str:
+    for _ in range(200):
+        candidate = f"{secrets.randbelow(9000) + 1000}"
+        clash = (
+            db.query(models.Order.id)
+            .filter(
+                models.Order.vendor_id == vendor_id,
+                models.Order.pickup_code == candidate,
+                models.Order.status.in_(["RESERVED", "PAID"]),
+            )
+            .first()
+        )
+        if not clash:
+            return candidate
+    raise HTTPException(
+        status_code=503,
+        detail="This store has too many live pickups right now. Please try again in a moment.",
+    )
 
 
 @router.post("/orders/create", response_model=dict)
@@ -333,7 +510,7 @@ def create_order(
 
     now = datetime.now(timezone.utc)
     current_price = decay_pricing.calculate_decay_price(deal)
-    pickup_code = _new_pickup_code(deal.id)
+    pickup_code = _new_pickup_code(db, deal.vendor_id)
 
     # Create persistent Order in Postgres
     order = models.Order(
@@ -403,6 +580,84 @@ def _order_payload(db: Session, order: models.Order, message: str = "") -> dict:
         }
     }
 
+@router.post("/orders/{order_id}/cancel", response_model=dict)
+def cancel_order(
+    order_id: int,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_student),
+):
+    """
+    Customer-initiated cancellation with a full refund of the paid price.
+
+    Only a box that is still waiting to be collected can be cancelled. The
+    stock goes back on sale (the deal is re-activated while the shop is still
+    open) and the 4-digit code is released, because a code is unique only among
+    live orders. Idempotent: a retry returns the already-cancelled order.
+    """
+    order = (
+        db.query(models.Order)
+        .filter(models.Order.id == order_id)
+        .with_for_update()
+        .first()
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.student_id != user["id"]:
+        raise HTTPException(status_code=403, detail="This order belongs to another account.")
+
+    def _payload(message: str, refund: float) -> dict:
+        return {
+            "success": True,
+            "message": message,
+            "refund_amount": round(refund, 2),
+            "order": _serialize_student_order(order),
+        }
+
+    if order.status == "CANCELLED":
+        return _payload("This order was already cancelled.", 0.0)
+    if order.status == "COLLECTED":
+        raise HTTPException(
+            status_code=409,
+            detail="This box was already collected, so it can no longer be cancelled.",
+        )
+    if order.status not in ("RESERVED", "PAID"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"An order with status {order.status} cannot be cancelled.",
+        )
+
+    now = datetime.now(timezone.utc)
+    refund = order.paid_price or 0.0
+
+    deal = (
+        db.query(models.Deal)
+        .filter(models.Deal.id == order.deal_id)
+        .with_for_update()
+        .first()
+    )
+    if deal is not None and deal.closing_time is not None:
+        closing = deal.closing_time
+        if closing.tzinfo is None:
+            closing = closing.replace(tzinfo=timezone.utc)
+        if closing > now:
+            # Shop still open: put the rescued box back on the shelf.
+            deal.quantity = (deal.quantity or 0) + 1
+            deal.is_active = True
+
+    order.status = "CANCELLED"
+    order.cancelled_at = now
+    db.commit()
+    db.refresh(order)
+
+    # Release any 5-minute hold still parked on this box.
+    locks_for_deal(order.deal_id).zrem(locks_key(order.deal_id), str(user["id"]))
+
+    return _payload(
+        f"Cancelled. ₹{refund:.0f} is on its way back to your original payment method.",
+        refund,
+    )
+
+
 @router.post("/orders/verify-pickup", response_model=schemas.VerifyPickupResponse)
 def verify_pickup(
     request: schemas.VerifyPickupRequest,
@@ -413,13 +668,13 @@ def verify_pickup(
     Vendor-facing validation: checks the code is valid, belongs to THIS vendor
     (taken from the signed token, never the request body), and is unused.
 
-    Failed attempts are rate-limited per vendor so the 8-char code cannot be
-    brute-forced.
+    Failed attempts are rate-limited per vendor so a 4-digit code (9,000
+    possibilities) cannot be guessed at the counter.
     """
     vendor_id = user["id"]  # server-derived, never client-supplied
-    clean_code = (request.pickup_code or "").strip().upper()
+    clean_code = (request.pickup_code or "").strip().upper().replace(" ", "")
     if not clean_code:
-        raise HTTPException(status_code=400, detail="Pickup code cannot be blank")
+        raise HTTPException(status_code=400, detail="Enter the customer's 4-digit pickup code.")
 
     # Rate-limit failed attempts: PICKUP_VERIFY_MAX_ATTEMPTS per window
     attempts_key = f"pickup_attempts:{vendor_id}"
@@ -433,36 +688,39 @@ def verify_pickup(
             detail=f"Too many wrong codes. Try again in {max(remaining, 1)} seconds.",
         )
 
-    # Search for matching order (row-locked so two staff cannot redeem at once)
-    order = (
+    # Codes are unique per store only while an order is live, so the lookup is
+    # scoped to the signed-in vendor. Two shops may legitimately be using the
+    # same four digits at the same time. Row-locked so two staff cannot redeem
+    # the same pass at once.
+    matches = (
         db.query(models.Order)
-        .filter(func.upper(models.Order.pickup_code) == clean_code)
+        .filter(
+            models.Order.vendor_id == vendor_id,
+            func.upper(models.Order.pickup_code) == clean_code,
+        )
+        .order_by(models.Order.id.desc())
         .with_for_update()
-        .first()
+        .all()
     )
 
-    if not order:
+    order = next((o for o in matches if o.status in ("RESERVED", "PAID")), None)
+
+    if order is None:
+        already = next((o for o in matches if o.status == "COLLECTED"), None)
+        if already is not None:
+            collected_at = already.collected_at
+            if collected_at and collected_at.tzinfo is None:
+                collected_at = collected_at.replace(tzinfo=timezone.utc)
+            # Show local Indian time to staff, not UTC
+            ist = timezone(timedelta(hours=5, minutes=30))
+            collected_time_str = collected_at.astimezone(ist).strftime("%I:%M %p") if collected_at else "earlier"
+            raise HTTPException(
+                status_code=400,
+                detail=f"This Mystery Box was already collected at {collected_time_str}!"
+            )
         raise HTTPException(
             status_code=404,
-            detail=f"Passcode '{clean_code}' is invalid or does not exist. Please check with customer."
-        )
-
-    if order.vendor_id != vendor_id:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Passcode '{clean_code}' belongs to a different store. Cannot redeem here."
-        )
-
-    if order.status == "COLLECTED":
-        collected_at = order.collected_at
-        if collected_at and collected_at.tzinfo is None:
-            collected_at = collected_at.replace(tzinfo=timezone.utc)
-        # Show local Indian time to staff, not UTC
-        ist = timezone(timedelta(hours=5, minutes=30))
-        collected_time_str = collected_at.astimezone(ist).strftime("%I:%M %p") if collected_at else "earlier"
-        raise HTTPException(
-            status_code=400,
-            detail=f"This Mystery Box was already collected at {collected_time_str}!"
+            detail=f"No active order at your store uses the code {clean_code}. Ask the customer to check their app.",
         )
 
     # Mark as collected — this is the ONLY path that completes an order
@@ -475,7 +733,7 @@ def verify_pickup(
 
     deal = order.deal
     student = order.student
-    student_name = student.name if student else "Campus Student"
+    student_name = student.name if student else "Customer"
 
     collected_at = order.collected_at.isoformat().replace("+00:00", "Z")
     return schemas.VerifyPickupResponse(
@@ -564,7 +822,7 @@ def get_my_vendor_orders(db: Session = Depends(get_db), user: dict = Depends(req
             "deal_id": o.deal_id,
             "student_id": o.student_id,
             "pickup_code": o.pickup_code,
-            "student_name": student.name if student else "Campus Student",
+            "student_name": student.name if student else "Customer",
             "deal_title": deal.title if deal else "Surplus Box",
             "paid_price": o.paid_price,
             "original_value": o.original_value,
