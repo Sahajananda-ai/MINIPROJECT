@@ -213,7 +213,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           slivers: [
             // Sliver App Bar Header — TGTG warm cream style
             SliverAppBar(
-              expandedHeight: 180.0,
+              expandedHeight: 132.0,
               pinned: true,
               backgroundColor: const Color(0xFF006C5B),
               foregroundColor: Colors.white,
@@ -244,36 +244,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     ),
                   ],
                 ),
+                // A quiet gradient instead of decorative glyphs: the feed's own
+                // photos are the only imagery the screen needs.
                 background: Container(
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
-                      colors: [Color(0xFF004D40), Color(0xFF006C5B)],
+                      colors: [Color(0xFF00564A), Color(0xFF006C5B)],
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                     ),
                     borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        right: -20,
-                        top: 20,
-                        child: Icon(
-                          Icons.eco_rounded,
-                          size: 130,
-                          color: Colors.white.withValues(alpha: 0.06),
-                        ),
-                      ),
-                      Positioned(
-                        right: 60,
-                        bottom: 40,
-                        child: Icon(
-                          Icons.lunch_dining_rounded,
-                          size: 70,
-                          color: Colors.white.withValues(alpha: 0.08),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -613,7 +593,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
     final String title = deal['title'] ?? 'Surplus Mystery Box';
     final String? coverUrl = deal['image_url'];
-    final String dietaryTag = deal['dietary_tag'] ?? '100% Pure Vegetarian';
 
     // Live discount against the shop's normal value — server-computed when
     // available so the badge never disagrees with the price shown.
@@ -735,115 +714,57 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ),
                       ),
 
-                    // Live Status Pill / Remaining Stock Pill
-                    Positioned(
-                      top: 14,
-                      right: 14,
-                      child: isSoldOut
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: Colors.grey.shade800,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: const Text(
-                                '0 Available',
-                                style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 11),
-                              ),
-                            )
-                          : Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: quantity <= 3 ? Colors.deepOrange.shade700 : Colors.black.withValues(alpha: 0.7),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    quantity <= 3 ? Icons.local_fire_department_rounded : Icons.bolt_rounded,
-                                    color: Colors.amber,
-                                    size: 14,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    quantity <= 3 ? 'Only $quantity left!' : 'Live Decay Price',
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
-                                  ),
-                                ],
-                              ),
-                            ),
-                    ),
                   ],
                 ),
               ),
 
-              // Card Content
+              // Card Content — shop name first, then one quiet meta line.
               Padding(
-                padding: const EdgeInsets.all(18.0),
+                padding: const EdgeInsets.fromLTRB(16, 13, 16, 15),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // AI Curated Badge
-                          Row(
-                            children: [
-                              const Icon(Icons.restaurant_menu_rounded, color: Color(0xFF006C5B), size: 13),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  dietaryTag,
-                                  style: const TextStyle(
-                                    color: Color(0xFF006C5B),
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
                           Text(
                             title,
-                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, height: 1.2),
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 3),
+                          Text(
+                            vendorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: Colors.grey[700], fontSize: 12.5, fontWeight: FontWeight.w500),
+                          ),
+                          const SizedBox(height: 7),
                           Row(
                             children: [
-                              Flexible(
-                                child: Text(
-                                  vendorName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: Colors.grey[700], fontSize: 13),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              const Text("•", style: TextStyle(color: Colors.grey)),
-                              const SizedBox(width: 6),
-                              const Icon(Icons.star_rounded, color: Colors.amber, size: 16),
-                              Text(" $rating", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              const Icon(Icons.star_rounded, color: Color(0xFFFFB300), size: 14),
+                              Text(" $rating", style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5)),
                               if (distanceM != null) ...[
-                                const SizedBox(width: 6),
-                                const Text("•", style: TextStyle(color: Colors.grey)),
-                                const SizedBox(width: 6),
+                                _metaDot(),
                                 Flexible(
                                   child: Text(
                                     _distanceLabel(distanceM),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF006C5B),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                              if (!isSoldOut) ...[
+                                _metaDot(),
+                                Text(
+                                  'Only $quantity left',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: quantity <= 3 ? const Color(0xFFD9601A) : Colors.grey[700],
                                   ),
                                 ),
                               ],
@@ -852,6 +773,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(width: 12),
 
                     // Price Column
                     Column(
@@ -862,14 +784,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           style: TextStyle(
                             decoration: TextDecoration.lineThrough,
                             color: Colors.grey[400],
-                            fontSize: 13,
+                            fontSize: 12,
                           ),
                         ),
                         Text(
                           '₹$currentPrice',
                           style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
                             color: isSoldOut ? Colors.grey : const Color(0xFF006C5B),
                           ),
                         ),
@@ -882,6 +804,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _metaDot() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Text('·', style: TextStyle(color: Colors.grey[400], fontSize: 12)),
     );
   }
 
@@ -1009,68 +938,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       );
     }
 
-    // Default: Clean 3-Step "How SaveBite Works" Guide
-    return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.eco_rounded, color: Color(0xFF006C5B), size: 16),
-                  SizedBox(width: 6),
-                  Text(
-                    "HOW SAVEBITE WORKS",
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.1,
-                      color: Color(0xFF006C5B),
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                "3 Easy Steps",
-                style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(child: _buildStepCard("1. Discover", "50-70% OFF", Icons.storefront_rounded)),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.grey),
-              ),
-              Expanded(child: _buildStepCard("2. Reserve", "5-Min Lock", Icons.lock_clock_rounded)),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.grey),
-              ),
-              Expanded(child: _buildStepCard("3. Collect", "4-Digit Code", Icons.pin_rounded)),
-            ],
-          ),
-        ],
-      ),
-    );
+    // No active pickup: the feed is the screen. A three-step explainer sat here
+    // before and pushed the first real box below the fold.
+    return const SizedBox.shrink();
   }
 
   Widget _buildTrackerStep(String label, bool isDone) {
@@ -1109,32 +979,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
-  Widget _buildStepCard(String step, String subtext, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.grey[50],
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey[200]!),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: const Color(0xFF006C5B), size: 18),
-          const SizedBox(height: 4),
-          Text(
-            step,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-            textAlign: TextAlign.center,
-          ),
-          Text(
-            subtext,
-            style: TextStyle(color: Colors.grey[600], fontSize: 9),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 
