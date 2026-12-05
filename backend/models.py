@@ -76,6 +76,12 @@ class Order(Base):
     original_value = Column(Float)
     client_request_id = Column(String, unique=True, nullable=True, index=True)
 
+    # Razorpay references. Set only after the gateway signature is verified, so
+    # their presence is proof the payment was real. `razorpay_payment_id` is
+    # unique because one captured payment may only ever fund one box.
+    razorpay_order_id = Column(String, index=True, nullable=True)
+    razorpay_payment_id = Column(String, unique=True, index=True, nullable=True)
+
     reserved_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     collected_at = Column(DateTime(timezone=True), nullable=True)
     # Set when the customer cancels a not-yet-collected box (full refund).

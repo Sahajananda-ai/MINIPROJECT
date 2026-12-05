@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import asyncio
-from .routers import vendors, deals, students, auth, ai
+from .routers import vendors, deals, students, auth, ai, payments
 from .database import engine, SessionLocal
 from .services import decay_pricing
 from . import models
@@ -35,6 +35,11 @@ def init_database_and_migrations():
                 "ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_request_id VARCHAR;",
                 # Customer cancellations (full refund, stock released)
                 "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;",
+                # Razorpay references (only ever set after a signature check)
+                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS razorpay_order_id VARCHAR;",
+                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS razorpay_payment_id VARCHAR;",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_razorpay_payment_id "
+                "ON orders (razorpay_payment_id) WHERE razorpay_payment_id IS NOT NULL;",
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_client_request_id ON orders (client_request_id);",
                 # Idempotency: one live order per student per deal
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_live_deal_student ON orders (deal_id, student_id) "
@@ -150,6 +155,7 @@ app.include_router(vendors.router)
 app.include_router(deals.router)
 app.include_router(students.router)
 app.include_router(auth.router)
+app.include_router(payments.router)
 app.include_router(ai.router)
 
 @app.get("/")

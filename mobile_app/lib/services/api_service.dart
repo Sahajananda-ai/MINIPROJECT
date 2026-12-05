@@ -356,6 +356,90 @@ class ApiService {
     }
   }
 
+  // ───────────────────────── PAYMENTS (RAZORPAY) ─────────────────────────
+
+  /// Whether this server can take real card/UPI payments, and its public key.
+  /// The secret never reaches the app.
+  static Future<Map<String, dynamic>?> getPaymentConfig() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/payments/config'),
+            headers: _headers(json: false),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+    } catch (e) {
+      debugPrint("Payment config error: $e");
+    }
+    return null;
+  }
+
+  /// Asks the server (never the browser) to create the gateway order for a box
+  /// the customer is holding. The amount is fixed server-side, so a tampered
+  /// client cannot pay ₹1 for a ₹200 box.
+  static Future<Map<String, dynamic>?> createPaymentOrder({
+    required int dealId,
+    required String clientRequestId,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/payments/orders'),
+            headers: _headers(),
+            body: jsonEncode({
+              "deal_id": dealId,
+              "client_request_id": clientRequestId,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 && data is Map<String, dynamic>) return data;
+      if (data is Map) {
+        return {'detail': data['detail'] ?? 'Payment could not be started.'};
+      }
+    } catch (e) {
+      debugPrint("Create payment order error: $e");
+    }
+    return null;
+  }
+
+  /// Sends the values Checkout returned for server-side signature verification.
+  /// Only a verified payment produces an order and a pickup code.
+  static Future<Map<String, dynamic>> verifyPayment({
+    required int dealId,
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+    required String clientRequestId,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/payments/verify'),
+            headers: _headers(),
+            body: jsonEncode({
+              "deal_id": dealId,
+              "razorpay_order_id": razorpayOrderId,
+              "razorpay_payment_id": razorpayPaymentId,
+              "razorpay_signature": razorpaySignature,
+              "client_request_id": clientRequestId,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) return data;
+      return {'detail': data['detail'] ?? 'That payment could not be verified.'};
+    } catch (e) {
+      debugPrint("Verify payment error: $e");
+      return {'detail': 'We could not confirm the payment. Check My Pickups before paying again.'};
+    }
+  }
+
   /// Fetches the signed-in customer's real orders from the server.
   static Future<List<dynamic>> getMyOrders() async {
     try {

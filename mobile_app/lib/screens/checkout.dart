@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'dart:async';
 import '../services/order_manager.dart';
 import '../services/api_service.dart';
+import '../services/payment_launcher.dart';
 import '../widgets/common_ui.dart';
 import 'customer_shell.dart';
 
@@ -25,7 +26,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final int _initialTotalTime = 300; // 5 minute standard Redis TTL
   Timer? _timer;
   bool _isProcessingPayment = false;
-  String _selectedPaymentMethod = "UPI";
+
+  /// Whether this server can take real card/UPI payments. Null while the app is
+  /// still asking; until then the button does not claim anything.
+  bool? _gatewayConfigured;
+  String _gatewayMode = 'demo';
 
   /// Idempotency key: one per checkout attempt, reused on retry so a flaky
   /// connection can never create a second order for the same payment.
@@ -41,6 +46,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     super.initState();
     _timeLeft = widget.reservation['expires_in_seconds'] ?? _initialTotalTime;
     _startTimer();
+    _loadPaymentConfig();
   }
 
   void _startTimer() {
@@ -103,80 +109,163 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   void _processPayment() async {
+    setState(() => _isProcessingPayment = true);
+
+    if (_gatewayConfigured == null) {
+      await _loadPaymentConfig();
+      if (!mounted) return;
+    }
+
+    if (_gatewayConfigured == true) {
+      await _payWithRazorpay();
+    } else {
+      await _completeWithoutGateway();
+    }
+  }
+
+  Future<void> _loadPaymentConfig() async {
+    final config = await ApiService.getPaymentConfig();
+    if (!mounted) return;
     setState(() {
-      _isProcessingPayment = true;
+      _gatewayConfigured = config?['configured'] == true;
+      _gatewayMode = config?['mode']?.toString() ?? 'demo';
     });
+  }
 
-    final vendor = widget.deal['vendor'] ?? {};
-    final paidPrice = (widget.reservation['reserved_price'] as num?)?.toDouble() ??
-        (widget.deal['current_price'] as num?)?.toDouble() ??
-        (widget.deal['start_price'] as num?)?.toDouble() ??
-        180.0;
+  /// Real money. The server fixes the amount, Razorpay collects the payment, and
+  /// only a signature the server can rebuild turns the hold into a pickup pass.
+  Future<void> _payWithRazorpay() async {
     final dealId = widget.deal['id'];
-
-    // Call backend to permanently deduct stock in PostgreSQL and generate verified pickup code
-    final orderRes = await ApiService.createOrder(
+    final intent = await ApiService.createPaymentOrder(
       dealId: dealId,
       clientRequestId: _requestId,
-      paymentMethod: _selectedPaymentMethod,
     );
 
     if (!mounted) return;
 
-    setState(() {
-      _isProcessingPayment = false;
+    final gatewayOrderId = intent?['gateway_order_id'];
+    if (gatewayOrderId == null) {
+      setState(() => _isProcessingPayment = false);
+      _showPaymentProblem(
+        intent?['detail']?.toString() ??
+            'The payment could not be started. No money has left your account.',
+      );
+      return;
+    }
+
+    final result = await launchPayment({
+      'key_id': intent?['key_id'],
+      'order_id': gatewayOrderId,
+      'amount': intent?['amount_paise'],
+      'currency': intent?['currency'] ?? 'INR',
+      'name': 'SaveBite',
+      'description': intent?['deal_title'] ?? 'Surplus Mystery Box',
+      'prefill': intent?['prefill'] ?? const {},
+      'theme_color': '#006C5B',
     });
 
-    _timer?.cancel();
+    if (!mounted) return;
 
+    if (result.isCancelled) {
+      // The hold is still running, so nothing is lost: the customer can retry.
+      setState(() => _isProcessingPayment = false);
+      return;
+    }
+
+    if (!result.isSuccess || result.paymentId == null || result.signature == null) {
+      setState(() => _isProcessingPayment = false);
+      _showPaymentProblem(
+        result.error ?? 'That payment did not go through, so no box was reserved.',
+      );
+      return;
+    }
+
+    final verified = await ApiService.verifyPayment(
+      dealId: dealId,
+      razorpayOrderId: result.orderId ?? gatewayOrderId.toString(),
+      razorpayPaymentId: result.paymentId!,
+      razorpaySignature: result.signature!,
+      clientRequestId: _requestId,
+    );
+
+    if (!mounted) return;
+    setState(() => _isProcessingPayment = false);
+    _handleOrderResponse(verified);
+  }
+
+  /// Shared end of both checkout paths: a confirmed order shows the pass, a
+  /// failure explains what happened without blaming the customer's money.
+  void _handleOrderResponse(Map<String, dynamic>? orderRes) {
     if (orderRes != null && orderRes['order_id'] != null) {
-      final realPickupCode = orderRes['pickup_code'] ?? "----";
-      final vendorDisplayName = orderRes['vendor_name'] ?? vendor['name'] ?? 'Mystery Box Partner';
+      _timer?.cancel();
+      final code = orderRes['pickup_code']?.toString() ?? '----';
+      final vendor = widget.deal['vendor'] ?? {};
+      final name = (orderRes['vendor_name'] ?? vendor['name'] ?? 'Surplus Partner').toString();
+      final paid = (orderRes['paid_price'] as num?)?.toDouble() ??
+          (widget.reservation['reserved_price'] as num?)?.toDouble() ??
+          0.0;
 
-      // Register the server-confirmed order (server is the authority)
-      final orderPayload = orderRes['order'];
-      if (orderPayload is Map<String, dynamic>) {
-        OrderManager().addFromCreateResponse(orderPayload);
-      } else if (orderPayload is Map) {
-        OrderManager().addFromCreateResponse(Map<String, dynamic>.from(orderPayload));
+      final payload = orderRes['order'];
+      if (payload is Map) {
+        OrderManager().addFromCreateResponse(Map<String, dynamic>.from(payload));
       }
+      _showSuccessBottomSheet(code, name, paid);
+      return;
+    }
 
-      // Show Celebration Bottom Sheet with verified passcode
-      _showSuccessBottomSheet(realPickupCode, vendorDisplayName, paidPrice);
-    } else {
-      // Stock conflict or backend failure
-      final msg = orderRes != null && orderRes['detail'] != null
-          ? orderRes['detail'].toString()
-          : "Inventory full or already claimed by another customer. No payment was deducted.";
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.deepOrange),
-              SizedBox(width: 8),
-              Text("Mystery Box Sold Out"),
-            ],
-          ),
-          content: Text(msg),
-          actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF006C5B),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                Navigator.of(context).pop();
-              },
-              child: const Text("Return to Discover"),
-            ),
+    _showPaymentProblem(
+      orderRes?['detail']?.toString() ??
+          'This box was just claimed by someone else. No payment was deducted.',
+    );
+  }
+
+  void _showPaymentProblem(String message) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.info_outline_rounded, color: Color(0xFFFF8C42)),
+            SizedBox(width: 8),
+            Text("Couldn't complete this order"),
           ],
         ),
-      );
-    }
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text("Try again"),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF006C5B),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).pop();
+            },
+            child: const Text("Back to Discover"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// This server has no gateway keys, so the order is simulated. The screen says
+  /// so plainly instead of dressing it up as a real payment.
+  Future<void> _completeWithoutGateway() async {
+    final orderRes = await ApiService.createOrder(
+      dealId: widget.deal['id'],
+      clientRequestId: _requestId,
+      paymentMethod: 'DEMO',
+    );
+
+    if (!mounted) return;
+    setState(() => _isProcessingPayment = false);
+    _handleOrderResponse(orderRes);
   }
 
   void _showSuccessBottomSheet(String pickupCode, String vendorName, double paidPrice) {
@@ -525,41 +614,79 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
             const SizedBox(height: 20),
 
-            // Payment Options Selector
+            // Payment. The gateway collects the method, so the app only shows
+            // what will happen and who is holding the money.
             const Text(
-              "Select Payment Method",
+              "Payment",
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 10),
             Container(
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: Colors.grey[200]!),
               ),
-              child: RadioGroup<String>(
-                groupValue: _selectedPaymentMethod,
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedPaymentMethod = val);
-                },
-                child: const Column(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  RadioListTile<String>(
-                    value: "UPI",
-                    activeColor: Color(0xFF006C5B),
-                    title: Text("Instant UPI (GPay / PhonePe / Paytm)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                    subtitle: Text("Fast 1-tap test checkout simulator", style: TextStyle(fontSize: 12, color: Colors.grey)),
-                    secondary: Icon(Icons.bolt_rounded, color: Colors.amber),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF006C5B).withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      _gatewayConfigured == true
+                          ? Icons.lock_rounded
+                          : Icons.science_outlined,
+                      color: const Color(0xFF006C5B),
+                      size: 20,
+                    ),
                   ),
-                  Divider(height: 1),
-                  RadioListTile<String>(
-                    value: "CARD",
-                    activeColor: Color(0xFF006C5B),
-                    title: Text("Debit / Credit Card / Netbanking", style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                    secondary: Icon(Icons.credit_card_rounded, color: Colors.grey),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _gatewayConfigured == null
+                                    ? "Checking payment options…"
+                                    : (_gatewayConfigured == true
+                                        ? "Secure UPI / card payment"
+                                        : "Demo checkout"),
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                            ),
+                            if (_gatewayConfigured == true && _gatewayMode == 'test')
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF3E0),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: const Text(
+                                  "TEST MODE",
+                                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFFB26A00), letterSpacing: 0.6),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _gatewayConfigured == true
+                              ? "Razorpay handles the payment and we verify the signature on our server before the box leaves the shelf."
+                              : "This server has no Razorpay keys, so the order is simulated. Add test keys to backend/.env for a real checkout.",
+                          style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.grey[700]),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
-                ),
               ),
             ),
 
@@ -578,25 +705,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   elevation: 2,
                 ),
                 child: _isProcessingPayment
-                    ? const Row(
+                    ? Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          SizedBox(
+                          const SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
                           ),
-                          SizedBox(width: 12),
-                          Text("Confirming UPI Payment...", style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 12),
+                          Text(
+                            _gatewayConfigured == true ? "Confirming payment…" : "Confirming order…",
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          ),
                         ],
                       )
                     : Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.lock_outline_rounded, size: 18),
+                          Icon(
+                            _gatewayConfigured == true
+                                ? Icons.lock_outline_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 18,
+                          ),
                           const SizedBox(width: 8),
                           Text(
-                            "Pay ₹$reservedPrice & Lock Mystery Box",
+                            _gatewayConfigured == true
+                                ? "Pay ₹${reservedPrice.toStringAsFixed(0)} securely"
+                                : "Confirm demo order · ₹${reservedPrice.toStringAsFixed(0)}",
                             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                           ),
                         ],

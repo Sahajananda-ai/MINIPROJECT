@@ -447,6 +447,127 @@ def _new_pickup_code(db: Session, vendor_id: int) -> str:
     )
 
 
+def hold_seconds_left(deal_id: int, student_id: int) -> int:
+    """Seconds left on this customer's 5-minute hold for the deal (0 = none)."""
+    key = locks_key(deal_id)
+    score = redis_client.zscore(key, str(student_id))
+    if score is None or score <= time.time():
+        redis_client.zrem(key, str(student_id))
+        return 0
+    return max(int(score - time.time()), 1)
+
+
+def finalize_paid_order(
+    db: Session,
+    *,
+    student_id: int,
+    deal_id: int,
+    client_request_id: Optional[str] = None,
+    charged_price: Optional[float] = None,
+    razorpay_order_id: Optional[str] = None,
+    razorpay_payment_id: Optional[str] = None,
+    require_hold: bool = True,
+) -> models.Order:
+    """Turns a hold into a paid order exactly once.
+
+    Both checkout paths share this: a verified Razorpay payment and the
+    no-gateway demo path. Idempotency lives here, so a retried verify call or a
+    duplicated webhook can never issue a second box or decrement stock twice.
+
+    `charged_price` is the amount the gateway actually captured. It wins over a
+    freshly recomputed decay price so the receipt always matches the payment.
+    """
+    if razorpay_payment_id:
+        already_paid = (
+            db.query(models.Order)
+            .filter(models.Order.razorpay_payment_id == razorpay_payment_id)
+            .first()
+        )
+        if already_paid:
+            return already_paid
+
+    if client_request_id:
+        existing = (
+            db.query(models.Order)
+            .filter(models.Order.client_request_id == client_request_id)
+            .first()
+        )
+        if existing:
+            return existing
+
+    existing_live = (
+        db.query(models.Order)
+        .filter(
+            models.Order.deal_id == deal_id,
+            models.Order.student_id == student_id,
+            models.Order.status.in_(["RESERVED", "PAID"]),
+        )
+        .first()
+    )
+    if existing_live:
+        # A verified payment for a box this customer already holds records the
+        # payment reference on that order instead of creating a second one.
+        if razorpay_order_id and not existing_live.razorpay_order_id:
+            existing_live.razorpay_order_id = razorpay_order_id
+        if razorpay_payment_id and not existing_live.razorpay_payment_id:
+            existing_live.razorpay_payment_id = razorpay_payment_id
+            db.commit()
+            db.refresh(existing_live)
+        return existing_live
+
+    # Lock the deal row so concurrent buyers cannot oversell the last box
+    deal = (
+        db.query(models.Deal)
+        .filter(models.Deal.id == deal_id)
+        .with_for_update()
+        .first()
+    )
+    if not deal:
+        raise HTTPException(status_code=404, detail="Deal not found")
+
+    if require_hold and hold_seconds_left(deal.id, student_id) == 0:
+        raise HTTPException(
+            status_code=409,
+            detail="Your reservation hold has expired. Please reserve the box again.",
+        )
+
+    if deal.quantity <= 0:
+        raise HTTPException(status_code=409, detail="All boxes for this deal are completely sold out.")
+
+    now = datetime.now(timezone.utc)
+    price = charged_price if charged_price is not None else decay_pricing.calculate_decay_price(deal)
+    order = models.Order(
+        deal_id=deal.id,
+        student_id=student_id,
+        vendor_id=deal.vendor_id,
+        pickup_code=_new_pickup_code(db, deal.vendor_id),
+        status="PAID",
+        paid_price=round(float(price), 2),
+        original_value=deal.original_value,
+        reserved_at=now,
+        client_request_id=client_request_id,
+        razorpay_order_id=razorpay_order_id,
+        razorpay_payment_id=razorpay_payment_id,
+    )
+    db.add(order)
+
+    # Permanently decrement inventory (row is locked, so this is atomic)
+    deal.quantity = max(0, deal.quantity - 1)
+    if deal.quantity == 0:
+        deal.is_active = False
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This box was just claimed by another customer.")
+    db.refresh(order)
+
+    # Release the hold now that it became a real order
+    redis_client.zrem(locks_key(deal.id), str(student_id))
+    return order
+
+
 @router.post("/orders/create", response_model=dict)
 def create_order(
     request: schemas.CreateOrderRequest,
@@ -461,86 +582,12 @@ def create_order(
     """
     student_id = user["id"]  # server-derived, never client-supplied
 
-    # Idempotency: a retried payment must return the original order, not a new one
-    if request.client_request_id:
-        existing = (
-            db.query(models.Order)
-            .filter(models.Order.client_request_id == request.client_request_id)
-            .first()
-        )
-        if existing:
-            return _order_payload(db, existing, message="Order already confirmed.")
-
-    # Live order already exists for this pair? Return it instead of double-charging.
-    existing_live = (
-        db.query(models.Order)
-        .filter(
-            models.Order.deal_id == request.deal_id,
-            models.Order.student_id == student_id,
-            models.Order.status.in_(["RESERVED", "PAID"]),
-        )
-        .first()
-    )
-    if existing_live:
-        return _order_payload(db, existing_live, message="You already have a live order for this box.")
-
-    # Lock the deal row so concurrent buyers cannot oversell the last box
-    deal = (
-        db.query(models.Deal)
-        .filter(models.Deal.id == request.deal_id)
-        .with_for_update()
-        .first()
-    )
-    if not deal:
-        raise HTTPException(status_code=404, detail="Deal not found")
-
-    # An active hold is REQUIRED before payment can finalize
-    locks = locks_for_deal(deal.id)
-    member = str(student_id)
-    score = locks.zscore(locks_key(deal.id), member)
-    if score is None or score <= time.time():
-        locks.zrem(locks_key(deal.id), member)
-        raise HTTPException(
-            status_code=409,
-            detail="Your reservation hold has expired. Please reserve the box again.",
-        )
-
-    if deal.quantity <= 0:
-        raise HTTPException(status_code=409, detail="All boxes for this deal are completely sold out.")
-
-    now = datetime.now(timezone.utc)
-    current_price = decay_pricing.calculate_decay_price(deal)
-    pickup_code = _new_pickup_code(db, deal.vendor_id)
-
-    # Create persistent Order in Postgres
-    order = models.Order(
-        deal_id=deal.id,
+    order = finalize_paid_order(
+        db,
         student_id=student_id,
-        vendor_id=deal.vendor_id,
-        pickup_code=pickup_code,
-        status="PAID",
-        paid_price=current_price,
-        original_value=deal.original_value,
-        reserved_at=now,
+        deal_id=request.deal_id,
         client_request_id=request.client_request_id,
     )
-    db.add(order)
-
-    # Permanently decrement inventory (row is locked, so this is atomic)
-    deal.quantity = max(0, deal.quantity - 1)
-    if deal.quantity == 0:
-        deal.is_active = False
-
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="This box was just claimed by another student.")
-    db.refresh(order)
-
-    # Release the hold now that it became a real order
-    locks.zrem(locks_key(deal.id), member)
-
     return _order_payload(db, order, message="Order confirmed! Present this pickup code at counter.")
 
 
