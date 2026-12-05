@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/api_service.dart';
 import '../services/order_manager.dart';
 import '../services/session_service.dart';
@@ -33,6 +34,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   // Live orders pulled from /deals/orders/vendor/me — the server is the truth.
   List<Map<String, dynamic>> _vendorOrders = [];
   bool _ordersLoading = false;
+
+  // This shop's own listings from /deals/mine, so a published box stays
+  // manageable (pause / resume) instead of being create-only.
+  List<Map<String, dynamic>> _myDeals = [];
+  bool _dealsLoading = false;
 
   // Selected surplus item photos (Used by AI to analyze, but hidden from customers)
   final List<Map<String, String>> _surplusItemPhotos = [
@@ -285,14 +291,63 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF006C5B),
-          content: Text("🎉 Mystery Box '$quantity boxes' Listed! Students within 2km are being alerted!"),
+          content: Text("🎉 Mystery Box '$quantity boxes' Listed! Customers within 2km are being alerted!"),
         ),
       );
+      await _loadMyDeals();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("Failed to create deal. Ensure backend is running.")),
       );
     }
+  }
+
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.logout_rounded, color: Color(0xFF006C5B)),
+            SizedBox(width: 8),
+            Text(
+              "Sign Out",
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        content: const Text(
+          "End this vendor session on this device? You will need to sign in again to manage listings.",
+          style: TextStyle(fontSize: 13, color: Colors.grey),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF006C5B),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              "Sign Out",
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    await ApiService.signOut();
+    if (!mounted) return;
+    Navigator.pushNamedAndRemoveUntil(context, '/', (r) => false);
   }
 
   void _openRedeemDialog() {
@@ -308,11 +363,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
             title: const Row(
               children: [
-                Icon(Icons.qr_code_scanner_rounded, color: Color(0xFF006C5B), size: 28),
+                Icon(Icons.pin_outlined, color: Color(0xFF006C5B), size: 28),
                 SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    "Verify Customer Pickup",
+                    "Verify Pickup",
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -324,17 +379,34 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    "Ask student to show their digital SaveBite pickup pass from their app.",
+                    "Enter the 4-digit code shown in the customer's app.",
                     style: TextStyle(fontSize: 13, color: Colors.grey),
                   ),
                   const SizedBox(height: 16),
                   TextField(
                     controller: passCodeCtrl,
-                    textCapitalization: TextCapitalization.characters,
+                    keyboardType: TextInputType.number,
+                    autofocus: true,
+                    maxLength: 4,
+                    textAlign: TextAlign.center,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(4),
+                    ],
+                    style: const TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 10,
+                      color: Color(0xFF2D2D2D),
+                    ),
                     decoration: InputDecoration(
-                      labelText: "Customer Pass Code (e.g. SB-4F9K2XQ1)",
-                      hintText: "Enter pass code",
-                      prefixIcon: const Icon(Icons.confirmation_number_outlined, color: Color(0xFF006C5B)),
+                      counterText: "",
+                      hintText: "0000",
+                      hintStyle: TextStyle(
+                        fontSize: 30,
+                        letterSpacing: 10,
+                        color: Colors.grey.shade300,
+                      ),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                       errorText: dialogError,
                     ),
@@ -383,7 +455,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            "Ask the customer to show their SaveBite pickup pass. The code looks like: SB-4F9K2XQ1",
+                            "Ask the customer for the 4-digit code in their SaveBite app. Each code works only once.",
                             style: TextStyle(fontSize: 12, color: Color(0xFF6B5D52)),
                           ),
                         ),
@@ -419,9 +491,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                     ? null
                     : () async {
                         final input = passCodeCtrl.text.trim();
-                        if (input.isEmpty) {
+                        if (input.length != 4) {
                           setDialogState(() {
-                            dialogError = "Please enter customer's pickup code";
+                            dialogError = "Enter all 4 digits";
                           });
                           return;
                         }
@@ -443,7 +515,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                           final dealId = (orderData['deal_id'] as num?)?.toInt();
 
                           // The server is the authority on status; this keeps the
-                          // student's local view in sync if both run on one device.
+                          // customer's local view in sync if both run on one device.
                           if (dealId != null) {
                             OrderManager().markOrderCollected(dealId);
                           }
@@ -494,7 +566,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              "Release mystery box to student now.",
+              "Release mystery box to customer now.",
               style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
             ),
             const SizedBox(height: 16),
@@ -517,8 +589,8 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text("Student:", style: TextStyle(fontSize: 12, color: Colors.grey)),
-                      Text(order['student_name'] as String? ?? "Campus Student", style: const TextStyle(fontWeight: FontWeight.bold)),
+                      const Text("Customer:", style: TextStyle(fontSize: 12, color: Colors.grey)),
+                      Text(order['student_name'] as String? ?? "Customer", style: const TextStyle(fontWeight: FontWeight.bold)),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -555,6 +627,36 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   void initState() {
     super.initState();
     _loadVendorOrders();
+    _loadMyDeals();
+  }
+
+  /// Loads this store's listings (including paused and expired ones).
+  Future<void> _loadMyDeals() async {
+    setState(() => _dealsLoading = true);
+    final deals = await ApiService.getMyDeals();
+    if (!mounted) return;
+    setState(() {
+      _myDeals = deals.whereType<Map<String, dynamic>>().toList();
+      _dealsLoading = false;
+    });
+  }
+
+  /// Pause/resume one listing. Paused boxes leave the customer feed at once.
+  Future<void> _toggleListing(Map<String, dynamic> deal, bool active) async {
+    final id = (deal['id'] as num?)?.toInt();
+    if (id == null) return;
+
+    final result = await ApiService.setDealActive(dealId: id, active: active);
+    if (!mounted) return;
+
+    final ok = result['success'] == true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: ok ? const Color(0xFF006C5B) : Colors.red.shade700,
+        content: Text((result['message'] ?? 'Listing updated.').toString()),
+      ),
+    );
+    if (ok) await _loadMyDeals();
   }
 
   /// Loads this store's real orders (pending handovers first) from the API.
@@ -592,12 +694,12 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
         elevation: 0,
         actions: [
           IconButton(
-            tooltip: 'Redeem Student QR Pass',
-            icon: const Icon(Icons.qr_code_scanner_rounded),
+            tooltip: 'Verify a pickup code',
+            icon: const Icon(Icons.pin_outlined),
             onPressed: _openRedeemDialog,
           ),
           IconButton(
-            tooltip: 'Switch to Student Mode',
+            tooltip: 'Switch to Customer Mode',
             icon: const Icon(Icons.swap_horiz_rounded),
             onPressed: () {
               Navigator.pushReplacement(
@@ -605,6 +707,11 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                 MaterialPageRoute(builder: (context) => const RoleSelectionScreen()),
               );
             },
+          ),
+          IconButton(
+            tooltip: 'Sign Out',
+            icon: const Icon(Icons.logout_rounded),
+            onPressed: _confirmSignOut,
           ),
         ],
       ),
@@ -657,6 +764,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
 
             const SizedBox(height: 16),
 
+            _buildMyListingsCard(),
+
+            const SizedBox(height: 16),
+
             // The daily loop, spelled out once so a new partner always knows
             // what to do next without hunting through the page.
             Container(
@@ -686,7 +797,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                     index: '3',
                     icon: Icons.verified_rounded,
                     title: 'Verify & hand over',
-                    subtitle: "Scan student's pass ",
+                    subtitle: 'Type their 4-digit ', 
                   ),
                 ],
               ),
@@ -1120,9 +1231,9 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
             Center(
               child: TextButton.icon(
                 onPressed: _openRedeemDialog,
-                icon: const Icon(Icons.qr_code_scanner_rounded, color: Color(0xFF006C5B)),
+                icon: const Icon(Icons.pin_outlined, color: Color(0xFF006C5B)),
                 label: const Text(
-                  "Customer Arrived? Verify Pickup Pass",
+                  "Customer Arrived? Verify Pickup",
                   style: TextStyle(color: Color(0xFF006C5B), fontWeight: FontWeight.bold),
                 ),
               ),
@@ -1130,6 +1241,150 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// The shop's own boxes. A listing used to be create-only, which left a
+  /// vendor unable to pull a batch when the kitchen ran out or the counter got
+  /// busy — pausing here hides it from customers in one tap.
+  Widget _buildMyListingsCard() {
+    final liveCount = _myDeals.where((d) {
+      final quantity = (d['quantity'] as num?)?.toInt() ?? 0;
+      return d['is_active'] == true && d['expired'] != true && quantity > 0;
+    }).length;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey[200]!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.inventory_2_rounded, color: Color(0xFF006C5B), size: 22),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  "Your Listings",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Refresh listings',
+                onPressed: _dealsLoading ? null : _loadMyDeals,
+                icon: _dealsLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF006C5B)),
+                      )
+                    : const Icon(Icons.refresh_rounded, color: Color(0xFF006C5B), size: 20),
+              ),
+            ],
+          ),
+          Text(
+            "$liveCount live • pause a batch to hide it from customers instantly",
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          if (_myDeals.isEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              _dealsLoading
+                  ? "Loading listings…"
+                  : "No boxes published yet. Your first surplus box appears here the moment you publish it.",
+              style: TextStyle(fontSize: 12.5, color: Colors.grey[700], height: 1.3),
+            ),
+          ] else ...[
+            const SizedBox(height: 10),
+            ..._myDeals.take(6).map(_buildListingRow),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildListingRow(Map<String, dynamic> deal) {
+    final title = deal['title'] as String? ?? 'Surplus Box';
+    final imageUrl = deal['image_url'] as String?;
+    final isActive = deal['is_active'] == true;
+    final expired = deal['expired'] == true;
+    final quantity = (deal['quantity'] as num?)?.toInt() ?? 0;
+    final price = (deal['current_price'] as num?)?.toDouble() ?? 0;
+    final sold = (deal['orders_count'] as num?)?.toInt() ?? 0;
+
+    // A closed or sold-out batch cannot be resumed — it needs a fresh listing.
+    final effectiveLive = isActive && !expired && quantity > 0;
+    final canResume = !expired && quantity > 0;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: (imageUrl != null && imageUrl.isNotEmpty)
+                  ? Image.network(
+                      imageUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => _listingThumbFallback(),
+                    )
+                  : _listingThumbFallback(),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                Text(
+                  expired
+                      ? "Window closed • $sold sold"
+                      : "₹${price.toStringAsFixed(0)} · $quantity left · $sold sold",
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 76,
+            child: TextButton(
+              onPressed: (effectiveLive || canResume)
+                  ? () => _toggleListing(deal, !effectiveLive)
+                  : null,
+              style: TextButton.styleFrom(
+                foregroundColor: effectiveLive ? Colors.red.shade700 : const Color(0xFF006C5B),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: Text(
+                effectiveLive ? 'Pause' : (canResume ? 'Resume' : 'Ended'),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _listingThumbFallback() {
+    return Container(
+      color: const Color(0xFFE0F2F1),
+      child: const Icon(Icons.lunch_dining_rounded, color: Color(0xFF006C5B), size: 20),
     );
   }
 
@@ -1194,7 +1449,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
             Text(
               _ordersLoading
                   ? "Loading orders…"
-                  : "No student orders yet. New reservations appear here automatically.",
+                  : "No customer orders yet. New reservations appear here automatically.",
               style:
                   TextStyle(fontSize: 12.5, color: Colors.grey[700], height: 1.3),
             ),
@@ -1212,7 +1467,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
     final status = (order['status'] as String? ?? 'PAID').toUpperCase();
     final paid = (order['paid_price'] as num?)?.toDouble() ?? 0;
     final code = order['pickup_code'] as String? ?? '—';
-    final student = order['student_name'] as String? ?? 'Campus Student';
+    final customer = order['student_name'] as String? ?? 'Customer';
     final title = order['deal_title'] as String? ?? 'Surplus Box';
 
     return Padding(
@@ -1244,7 +1499,7 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  student,
+                  customer,
                   style: const TextStyle(
                       fontWeight: FontWeight.bold, fontSize: 13.5),
                   overflow: TextOverflow.ellipsis,

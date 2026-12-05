@@ -3,16 +3,16 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../services/api_service.dart';
 import '../services/session_service.dart';
-import 'student_shell.dart';
+import 'customer_shell.dart';
 import 'vendor_dashboard.dart';
 
-/// Real authentication for SaveBite: students and vendors sign in or create an
+/// Real authentication for SaveBite: customers and vendors sign in or create an
 /// account. Identity now comes from a server-issued bearer token, so no screen
-/// has to invent a `student_id` / `vendor_id` any more.
+/// has to invent a user id any more.
 class AuthScreen extends StatefulWidget {
-  final String role; // 'student' | 'vendor'
+  final String role; // SessionService.customerRole | 'vendor'
 
-  const AuthScreen({super.key, this.role = 'student'});
+  const AuthScreen({super.key, this.role = SessionService.customerRole});
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -68,7 +68,7 @@ class _AuthScreenState extends State<AuthScreen> {
     Map<String, dynamic>? result;
     if (_isRegister) {
       if (_role == 'vendor') {
-        // Vendors publish at a real campus point; geo-lookup comes next sprint.
+        // Vendors publish at a fixed default point; geo-lookup comes next sprint.
         result = await ApiService.registerVendor(
           name: _nameCtrl.text.trim(),
           email: _emailCtrl.text.trim(),
@@ -79,7 +79,7 @@ class _AuthScreenState extends State<AuthScreen> {
           longitude: 77.2090,
         );
       } else {
-        result = await ApiService.registerStudent(
+        result = await ApiService.registerCustomer(
           name: _nameCtrl.text.trim(),
           email: _emailCtrl.text.trim(),
           password: _passwordCtrl.text,
@@ -117,7 +117,7 @@ class _AuthScreenState extends State<AuthScreen> {
     } else {
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (_) => const StudentShell()),
+        MaterialPageRoute(builder: (_) => const CustomerShell()),
         (route) => false,
       );
     }
@@ -199,7 +199,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   _isRegister
                       ? (isVendor
                           ? 'List surplus in under a minute and sell what would be wasted.'
-                          : 'Create an account to reserve mystery boxes near campus.')
+                          : 'Create an account to reserve mystery boxes near you.')
                       : (isVendor
                           ? 'Sign in to manage your surplus listings and pickups.'
                           : 'Sign in to see live deals and your pickup passes.'),
@@ -220,8 +220,8 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                   child: Row(
                     children: [
-                      _roleChip('I’m a student', !isVendor, () {
-                        setState(() => _role = 'student');
+                      _roleChip('I’m a customer', !isVendor, () {
+                        setState(() => _role = SessionService.customerRole);
                       }),
                       _roleChip('I’m a vendor', isVendor, () {
                         setState(() => _role = 'vendor');
@@ -231,7 +231,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                if (_isRegister && _role == 'student') ...[
+                if (_isRegister && _role == SessionService.customerRole) ...[
                   _label('Full name'),
                   _field(
                     controller: _nameCtrl,
@@ -256,7 +256,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 _label('Email'),
                 _field(
                   controller: _emailCtrl,
-                  hint: 'you@campus.edu',
+                  hint: 'you@example.com',
                   icon: Icons.mail_outline_rounded,
                   keyboardType: TextInputType.emailAddress,
                   validator: (v) {
@@ -406,7 +406,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     child: Text(
                       isVendor
                           ? '🔒 FSSAI-verified shops only'
-                          : '🌱 Campus email recommended',
+                          : '🌱 Any email address works',
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,

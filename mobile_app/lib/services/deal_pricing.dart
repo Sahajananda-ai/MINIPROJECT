@@ -6,7 +6,7 @@
 /// invisible to users and inconsistent between screens.
 library;
 
-/// The price the student will actually pay right now.
+/// The price the customer will actually pay right now.
 double livePriceOf(dynamic deal, {double fallback = 0}) {
   if (deal is Map) {
     final current = deal['current_price'];
@@ -17,7 +17,7 @@ double livePriceOf(dynamic deal, {double fallback = 0}) {
   return fallback;
 }
 
-/// The money a student saves compared with the shop's normal value.
+/// The money a customer saves compared with the shop's normal value.
 double savingsOf(dynamic deal) {
   if (deal is Map) {
     final original = (deal['original_value'] as num?)?.toDouble();

@@ -8,21 +8,21 @@ import '../services/order_manager.dart';
 import '../services/session_service.dart';
 import '../widgets/common_ui.dart';
 import 'checkout.dart';
-import 'student_shell.dart';
+import 'customer_shell.dart';
 
-class StudentMapScreen extends StatefulWidget {
-  const StudentMapScreen({super.key});
+class CustomerMapScreen extends StatefulWidget {
+  const CustomerMapScreen({super.key});
 
   @override
-  State<StudentMapScreen> createState() => _StudentMapScreenState();
+  State<CustomerMapScreen> createState() => _CustomerMapScreenState();
 }
 
-class _StudentMapScreenState extends State<StudentMapScreen> {
+class _CustomerMapScreenState extends State<CustomerMapScreen> {
   final MapController _mapController = MapController();
   final LocationService _locationService = LocationService();
   final OrderManager _orderManager = OrderManager();
 
-  // Default campus fallback coordinates (Central Campus Hub)
+  // Default fallback coordinates (Central Hub)
   LatLng _currentLocation = const LatLng(28.6139, 77.2090);
   bool _hasRealLocation = false;
 
@@ -130,18 +130,18 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
           _hasRealLocation = true;
         });
         _mapController.move(_currentLocation, 14.2);
-        // Sync student location with PostGIS backend for geofencing
-        final studentId = SessionService().id;
-        if (studentId != null) {
-          ApiService.updateStudentLocation(
-            studentId: studentId,
+        // Sync customer location with PostGIS backend for geofencing
+        final customerId = SessionService().id;
+        if (customerId != null) {
+          ApiService.updateCustomerLocation(
+            customerId: customerId,
             latitude: position.latitude,
             longitude: position.longitude,
           );
         }
       }
     } catch (e) {
-      debugPrint("Using default campus location: $e");
+      debugPrint("Using default location: $e");
     }
 
     // 2. Fetch live deals
@@ -181,7 +181,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
   }
 
   /// Calculates or normalizes the shop's LatLng so that demo shops registered
-  /// with default coordinates are always placed right in the student's campus radius.
+  /// with default coordinates are always placed right in the customer's radius.
   LatLng _getShopLatLng(dynamic vendor, int index) {
     final double rawLat = (vendor?['latitude'] as num?)?.toDouble() ?? 28.6139;
     final double rawLng = (vendor?['longitude'] as num?)?.toDouble() ?? 77.2090;
@@ -189,12 +189,12 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
     const Distance distance = Distance();
     final double distKm = distance.as(LengthUnit.Kilometer, _currentLocation, LatLng(rawLat, rawLng));
 
-    // If the vendor is already near the student (< 10km), use their true coordinates
+    // If the vendor is already near the customer (< 10km), use their true coordinates
     if (distKm <= 10.0) {
       return LatLng(rawLat, rawLng);
     }
 
-    // Otherwise, anchor the shop realistically within 250m - 700m of the student's current location!
+    // Otherwise, anchor the shop realistically within 250m - 700m of the customer's current location!
     final List<List<double>> offsets = [
       [0.0032, 0.0035],   // ~420m Northeast
       [-0.0028, 0.0039],  // ~380m Southeast
@@ -214,7 +214,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
       return LatLng(order.latitude, order.longitude);
     }
 
-    // Place active pickup shop ~350m from student
+    // Place active pickup shop ~350m from customer
     return LatLng(_currentLocation.latitude + 0.0028, _currentLocation.longitude + 0.0031);
   }
 
@@ -265,7 +265,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  _hasRealLocation ? 'GPS Campus Live' : 'Campus Hub (2km Radius)',
+                  _hasRealLocation ? 'GPS Live' : 'Nearby (2 km Radius)',
                   style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
               ],
@@ -325,7 +325,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                 ],
               ),
 
-              // Real street route polyline connecting student to the destination store!
+              // Real street route polyline connecting customer to the destination store!
               if (_walkingRoutePoints.isNotEmpty)
                 PolylineLayer(
                   polylines: [
@@ -344,10 +344,10 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                   ],
                 ),
 
-              // Markers Layer: Student Beacon + Vendor Deal Markers + Active Purchased Orders
+              // Markers Layer: Customer Beacon + Vendor Deal Markers + Active Purchased Orders
               MarkerLayer(
                 markers: [
-                  // 1. Student Current Location Beacon
+                  // 1. Customer Current Location Beacon
                   Marker(
                     point: _currentLocation,
                     width: 70,
@@ -586,7 +586,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                       children: [
                         SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                         SizedBox(width: 10),
-                        Text("Scanning campus for surplus boxes..."),
+                        Text("Scanning nearby for surplus boxes..."),
                       ],
                     ),
                   ),
@@ -893,19 +893,19 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text("Pickup Pass Code", style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const Text("PICKUP CODE", style: TextStyle(fontSize: 10, color: Colors.grey, letterSpacing: 1.1)),
                     Text(
                       order.pickupCode,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, letterSpacing: 1),
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 24, letterSpacing: 6),
                     ),
                   ],
                 ),
                 ElevatedButton.icon(
                   onPressed: () {
-                    StudentShell.switchTab(2);
+                    CustomerShell.switchTab(2);
                   },
-                  icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                  label: const Text("View Pass"),
+                  icon: const Icon(Icons.confirmation_number_outlined, size: 18),
+                  label: const Text("View Code"),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF006C5B),
                     foregroundColor: Colors.white,
@@ -1011,7 +1011,7 @@ class _StudentMapScreenState extends State<StudentMapScreen> {
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          "Live routing is unreachable — showing an approximate walking path. Follow signage on campus.",
+                          "Live routing is unreachable — showing an approximate walking path. Follow the store signage.",
                           style: TextStyle(fontSize: 11.5, color: Color(0xFF8A5A00)),
                         ),
                       ),

@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'student_home.dart';
-import 'student_map.dart';
-import 'student_orders.dart';
-import 'student_profile.dart';
+import 'customer_home.dart';
+import 'customer_map.dart';
+import 'customer_orders.dart';
+import 'customer_profile.dart';
 import '../services/order_manager.dart';
 
-/// The main shell for the Student experience.
+/// The main shell for the Customer experience.
 /// Supports programmatic tab switching and displays active rescue tracking.
-class StudentShell extends StatefulWidget {
-  const StudentShell({super.key});
+class CustomerShell extends StatefulWidget {
+  const CustomerShell({super.key});
 
   /// Static tab notifier to allow any child screen or checkout to switch tabs
   static final ValueNotifier<int> currentTabNotifier = ValueNotifier<int>(0);
@@ -19,10 +19,10 @@ class StudentShell extends StatefulWidget {
   }
 
   @override
-  State<StudentShell> createState() => _StudentShellState();
+  State<CustomerShell> createState() => _CustomerShellState();
 }
 
-class _StudentShellState extends State<StudentShell> {
+class _CustomerShellState extends State<CustomerShell> {
   final OrderManager _orderManager = OrderManager();
 
   // SaveBite matte palette
@@ -32,22 +32,22 @@ class _StudentShellState extends State<StudentShell> {
   static const Color _charcoal = Color(0xFF2D2D2D);
 
   final List<Widget> _screens = const [
-    StudentHomeScreen(),
-    StudentMapScreen(),
-    StudentOrdersScreen(),
-    StudentProfileScreen(),
+    CustomerHomeScreen(),
+    CustomerMapScreen(),
+    CustomerOrdersScreen(),
+    CustomerProfileScreen(),
   ];
 
   @override
   void initState() {
     super.initState();
-    StudentShell.currentTabNotifier.addListener(_onTabNotifierChanged);
+    CustomerShell.currentTabNotifier.addListener(_onTabNotifierChanged);
     _orderManager.addListener(_onOrderStateChanged);
   }
 
   @override
   void dispose() {
-    StudentShell.currentTabNotifier.removeListener(_onTabNotifierChanged);
+    CustomerShell.currentTabNotifier.removeListener(_onTabNotifierChanged);
     _orderManager.removeListener(_onOrderStateChanged);
     super.dispose();
   }
@@ -62,7 +62,7 @@ class _StudentShellState extends State<StudentShell> {
 
   @override
   Widget build(BuildContext context) {
-    final currentIndex = StudentShell.currentTabNotifier.value;
+    final currentIndex = CustomerShell.currentTabNotifier.value;
     final activeOrders = _orderManager.activeOrders;
 
     return Scaffold(
@@ -75,7 +75,7 @@ class _StudentShellState extends State<StudentShell> {
           ),
 
           // Active Pickup Sticky Prompt
-          if (activeOrders.isNotEmpty && (currentIndex == 0 || currentIndex == 3))
+          if (activeOrders.isNotEmpty && currentIndex == 3)
             Positioned(
               top: MediaQuery.of(context).padding.top + 4,
               left: 16,
@@ -85,7 +85,7 @@ class _StudentShellState extends State<StudentShell> {
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    onTap: () => StudentShell.switchTab(1),
+                    onTap: () => CustomerShell.switchTab(1),
                     borderRadius: BorderRadius.circular(18),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -119,7 +119,7 @@ class _StudentShellState extends State<StudentShell> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  "1 Mystery Box Ready for Pickup!",
+                                  "${activeOrders.length} Mystery Box${activeOrders.length == 1 ? '' : 'es'} Ready for Pickup!",
                                   style: GoogleFonts.inter(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w700,
@@ -165,7 +165,7 @@ class _StudentShellState extends State<StudentShell> {
           borderRadius: BorderRadius.circular(28),
           child: BottomNavigationBar(
             currentIndex: currentIndex,
-            onTap: (index) => StudentShell.switchTab(index),
+            onTap: (index) => CustomerShell.switchTab(index),
             type: BottomNavigationBarType.fixed,
             showSelectedLabels: true,
             showUnselectedLabels: true,

@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Holds the signed-in user's identity and bearer token.
 ///
-/// Every API call that used to hardcode `student_id: 1` / `vendor_id: 1` now
+/// Every API call that used to hardcode a user id now
 /// reads from here, and the server re-derives identity from the token anyway —
 /// so a tampered client value cannot act as someone else.
 class SessionService extends ChangeNotifier {
@@ -27,8 +27,13 @@ class SessionService extends ChangeNotifier {
   String? get email => _email;
   String? get role => _role;
   int? get id => _id;
+  /// The backend still issues the role string "student" for this account
+  /// type. That wire value lives here only, so the app can speak "customer"
+  /// everywhere without breaking existing accounts or the API contract.
+  static const String customerRole = 'student';
+
   bool get isAuthenticated => _token != null && _role != null;
-  bool get isStudent => _role == 'student';
+  bool get isCustomer => _role == customerRole;
   bool get isVendor => _role == 'vendor';
   bool get isLoaded => _loaded;
 

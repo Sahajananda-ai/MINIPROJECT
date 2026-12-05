@@ -1,22 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
 import '../services/deal_pricing.dart';
+import '../services/location_service.dart';
 import '../services/order_manager.dart';
 import '../theme/savebite_theme.dart';
 import '../widgets/common_ui.dart';
 import 'checkout.dart';
-import 'student_chat.dart';
-import 'student_shell.dart';
+import 'customer_chat.dart';
+import 'customer_shell.dart';
 
-class StudentHomeScreen extends StatefulWidget {
-  const StudentHomeScreen({super.key});
+class CustomerHomeScreen extends StatefulWidget {
+  const CustomerHomeScreen({super.key});
 
   @override
-  State<StudentHomeScreen> createState() => _StudentHomeScreenState();
+  State<CustomerHomeScreen> createState() => _CustomerHomeScreenState();
 }
 
-class _StudentHomeScreenState extends State<StudentHomeScreen> {
+class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   String _selectedCategory = 'All';
   String _selectedDietary = 'All';
   String _searchQuery = '';
@@ -25,8 +28,17 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
   bool _isLoading = true;
 
   /// Distinguishes "no deals exist" from "the connection failed" so the feed
-  /// can show a retry path instead of an apparently empty campus.
+  /// can show a retry path instead of an apparently empty feed.
   bool _loadFailed = false;
+
+  final LocationService _locationService = LocationService();
+  double? _lat;
+  double? _lng;
+  bool _locationChecked = false;
+
+  /// What the feed currently covers, shown to the customer so a wider search
+  /// is never silent: "Within 2 km" -> "Within 10 km" -> "All live boxes".
+  String _feedScope = 'Near you';
 
   final List<Map<String, String>> _categories = const [
     {'name': 'All', 'icon': '🌟'},
@@ -64,13 +76,53 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
   }
 
 
+  /// Best-effort GPS fix, resolved once per session. Failing silently is
+  /// correct here: on web the browser may deny permission, and the feed then
+  /// stays location-agnostic instead of showing an error.
+  Future<void> _resolveLocationOnce() async {
+    if (_locationChecked) return;
+    _locationChecked = true;
+    try {
+      final position = await _locationService
+          .determinePosition()
+          .timeout(const Duration(seconds: 6));
+      _lat = position.latitude;
+      _lng = position.longitude;
+    } catch (e) {
+      debugPrint('Feed location unavailable: $e');
+    }
+  }
+
   Future<void> _loadDeals() async {
     setState(() {
       _isLoading = true;
       _loadFailed = false;
     });
+
+    await _resolveLocationOnce();
+
     try {
-      final deals = await ApiService.getActiveDeals();
+      // Hyperlocal first: 2 km, then 10 km, then city-wide. Widening instead of
+      // showing an empty feed keeps the app useful for anyone standing a few
+      // streets outside a partner's radius — and the header says which ring
+      // is on screen, so the wider search is never hidden.
+      late List<dynamic> deals;
+      if (_lat != null && _lng != null) {
+        deals = await ApiService.getActiveDeals(lat: _lat, lng: _lng, radiusMeters: 2000);
+        _feedScope = 'Within 2 km';
+        if (deals.isEmpty) {
+          deals = await ApiService.getActiveDeals(lat: _lat, lng: _lng, radiusMeters: 10000);
+          _feedScope = 'Within 10 km';
+        }
+        if (deals.isEmpty) {
+          deals = await ApiService.getActiveDeals();
+          _feedScope = 'All live boxes';
+        }
+      } else {
+        deals = await ApiService.getActiveDeals();
+        _feedScope = 'All live boxes';
+      }
+
       if (mounted) {
         setState(() {
           _deals = deals;
@@ -85,6 +137,12 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
         });
       }
     }
+  }
+
+  /// "420 m" under a kilometre, "1.4 km" beyond it — compact enough for a card.
+  String _distanceLabel(double metres) {
+    if (metres < 950) return '${(metres / 10).round() * 10} m';
+    return '${(metres / 1000).toStringAsFixed(metres < 9500 ? 1 : 0)} km';
   }
 
   List<dynamic> get _filteredDeals {
@@ -177,7 +235,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                       ),
                     ),
                     Text(
-                      '📍 North Campus • 2km Hyperlocal Feed',
+                      '📍 $_feedScope • Live surplus',
                       style: GoogleFonts.inter(
                         fontSize: 10,
                         color: Colors.white70,
@@ -243,40 +301,6 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                   children: [
                     // How It Works / Active Rescue Stepper
                     _buildHowItWorksOrActiveTracker(),
-
-                    const SizedBox(height: 12),
-
-                    // AI Assistant Banner Chip
-                    GestureDetector(
-                      onTap: _openAiAssistant,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [Colors.amber.shade100, Colors.orange.shade50],
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.amber.shade400, width: 1.2),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.auto_awesome_rounded, color: Colors.deepOrange, size: 20),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                "SaveBite AI: Find the highest surplus savings for your budget!",
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                  color: Colors.brown,
-                                ),
-                              ),
-                            ),
-                            Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Colors.deepOrange),
-                          ],
-                        ),
-                      ),
-                    ),
 
                     const SizedBox(height: 12),
 
@@ -447,7 +471,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                       : 'Check back closer to store closing hours, or look at the live radar map — the nearest shop may be baking right now!',
                   ctaLabel: 'Open Radar Map',
                   ctaIcon: Icons.map_outlined,
-                  onCta: () => StudentShell.switchTab(1),
+                  onCta: () => CustomerShell.switchTab(1),
                   secondaryLabel: (_searchQuery.isNotEmpty ||
                           _selectedCategory != 'All' ||
                           _selectedDietary != 'All')
@@ -506,7 +530,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
     );
   }
 
-  /// Banner inviting students to ask the AI concierge about live deals,
+  /// Banner inviting customers to ask the AI concierge about live deals,
   /// prices and how pickup works — grounded in real server data.
   Widget _buildAiConciergeBanner(BuildContext context) {
     return Material(
@@ -514,7 +538,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const StudentChatScreen()),
+          MaterialPageRoute(builder: (_) => const CustomerChatScreen()),
         ),
         child: Container(
           width: double.infinity,
@@ -584,6 +608,8 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
     final vendorName = vendor['name'] ?? 'Local Surplus Partner';
     final category = vendor['shop_category'] ?? 'Bakery';
     final rating = vendor['rating']?.toString() ?? '4.9';
+    // Set by the server only when the feed was asked for with coordinates.
+    final double? distanceM = (deal['distance_m'] as num?)?.toDouble();
 
     final String title = deal['title'] ?? 'Surplus Mystery Box';
     final String? coverUrl = deal['image_url'];
@@ -765,11 +791,11 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                           // AI Curated Badge
                           Row(
                             children: [
-                              const Icon(Icons.auto_awesome, color: Color(0xFF006C5B), size: 13),
+                              const Icon(Icons.restaurant_menu_rounded, color: Color(0xFF006C5B), size: 13),
                               const SizedBox(width: 4),
                               Expanded(
                                 child: Text(
-                                  "AI Curated Mystery • $dietaryTag",
+                                  dietaryTag,
                                   style: const TextStyle(
                                     color: Color(0xFF006C5B),
                                     fontWeight: FontWeight.bold,
@@ -791,12 +817,36 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                           const SizedBox(height: 2),
                           Row(
                             children: [
-                              Text(vendorName, style: TextStyle(color: Colors.grey[700], fontSize: 13)),
+                              Flexible(
+                                child: Text(
+                                  vendorName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: Colors.grey[700], fontSize: 13),
+                                ),
+                              ),
                               const SizedBox(width: 6),
                               const Text("•", style: TextStyle(color: Colors.grey)),
                               const SizedBox(width: 6),
                               const Icon(Icons.star_rounded, color: Colors.amber, size: 16),
                               Text(" $rating", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              if (distanceM != null) ...[
+                                const SizedBox(width: 6),
+                                const Text("•", style: TextStyle(color: Colors.grey)),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _distanceLabel(distanceM),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFF006C5B),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ],
@@ -907,7 +957,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              "Show your digital pass or QR code at counter • ₹${active.paidPrice.toStringAsFixed(0)} paid",
+              "Show your 4-digit code at the counter • ₹${active.paidPrice.toStringAsFixed(0)} paid",
               style: TextStyle(fontSize: 12, color: Colors.grey[700]),
             ),
             const SizedBox(height: 12),
@@ -935,7 +985,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 10),
                     ),
                     onPressed: () {
-                      StudentShell.switchTab(1); // Jump to Radar Map
+                      CustomerShell.switchTab(1); // Jump to Radar Map
                     },
                   ),
                 ),
@@ -948,7 +998,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   ),
                   onPressed: () {
-                    StudentShell.switchTab(2); // Jump to My Pickups
+                    CustomerShell.switchTab(2); // Jump to My Pickups
                   },
                   child: const Text("Show Pass", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ),
@@ -1015,7 +1065,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                 padding: EdgeInsets.symmetric(horizontal: 4),
                 child: Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.grey),
               ),
-              Expanded(child: _buildStepCard("3. Collect", "QR Passcode", Icons.qr_code_2_rounded)),
+              Expanded(child: _buildStepCard("3. Collect", "4-Digit Code", Icons.pin_rounded)),
             ],
           ),
         ],
@@ -1114,7 +1164,7 @@ class _DealDetailsSheetState extends State<_DealDetailsSheet> {
       return;
     }
 
-    // Guard 2: Check if student already has an active order for this deal
+    // Guard 2: Check if customer already has an active order for this deal
     if (OrderManager().hasActiveOrderForDeal(dealId)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1204,23 +1254,6 @@ class _DealDetailsSheetState extends State<_DealDetailsSheet> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF006C5B).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.auto_awesome, color: Color(0xFF006C5B), size: 13),
-                    SizedBox(width: 4),
-                    Text(
-                      "AI Mystery Curated",
-                      style: TextStyle(color: Color(0xFF006C5B), fontSize: 11, fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-              ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(

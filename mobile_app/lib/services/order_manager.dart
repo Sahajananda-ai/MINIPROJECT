@@ -9,7 +9,7 @@ import 'session_service.dart';
 /// real API response.
 class MysteryBoxOrder {
   final int dealId;
-  final int studentId;
+  final int customerId;
   final int vendorId;
   final int? orderId;
   final String vendorName;
@@ -27,7 +27,7 @@ class MysteryBoxOrder {
 
   MysteryBoxOrder({
     required this.dealId,
-    required this.studentId,
+    required this.customerId,
     this.vendorId = 0,
     this.orderId,
     required this.vendorName,
@@ -43,6 +43,11 @@ class MysteryBoxOrder {
   });
 
   bool get isCollected => status == 'COLLECTED';
+  bool get isCancelled => status == 'CANCELLED';
+
+  /// RESERVED / PAID — paid for, still waiting at the counter.
+  bool get isLive => status == 'RESERVED' || status == 'PAID';
+
   double get savings => (originalValue - paidPrice).clamp(0, double.infinity);
 }
 
@@ -72,8 +77,10 @@ class OrderManager extends ChangeNotifier {
 
   List<MysteryBoxOrder> get orders => List.unmodifiable(_orders);
 
+  /// Only orders that still need collecting. A cancelled order used to show up
+  /// here as "Ready for Pickup" because this filtered on `!isCollected` alone.
   List<MysteryBoxOrder> get activeOrders =>
-      _orders.where((o) => !o.isCollected).toList();
+      _orders.where((o) => o.isLive).toList();
 
   List<MysteryBoxOrder> get completedOrders =>
       _orders.where((o) => o.isCollected).toList();
@@ -126,7 +133,7 @@ class OrderManager extends ChangeNotifier {
 
     return MysteryBoxOrder(
       dealId: (data['deal_id'] as num?)?.toInt() ?? 0,
-      studentId: (data['student_id'] as num?)?.toInt() ?? 0,
+      customerId: (data['student_id'] as num?)?.toInt() ?? 0,
       vendorId: (data['vendor_id'] as num?)?.toInt() ?? 0,
       orderId: (data['id'] as num?)?.toInt(),
       vendorName: data['vendor_name'] as String? ?? 'Mystery Box Partner',
@@ -153,7 +160,7 @@ class OrderManager extends ChangeNotifier {
         final o = _orders[i];
         _orders[i] = MysteryBoxOrder(
           dealId: o.dealId,
-          studentId: o.studentId,
+          customerId: o.customerId,
           vendorId: o.vendorId,
           orderId: o.orderId,
           vendorName: o.vendorName,
@@ -180,10 +187,10 @@ class OrderManager extends ChangeNotifier {
     return null;
   }
 
-  /// True when the student already holds a live (un-collected) order for a deal.
+  /// True when the customer already holds a live (un-collected) order for a deal.
   /// The server enforces this too; this only avoids a pointless round trip.
   bool hasActiveOrderForDeal(int dealId) =>
-      _orders.any((o) => o.dealId == dealId && !o.isCollected);
+      _orders.any((o) => o.dealId == dealId && o.isLive);
 
   void clear() {
     _orders.clear();

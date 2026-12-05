@@ -3,16 +3,16 @@ import 'package:google_fonts/google_fonts.dart';
 import '../services/order_manager.dart';
 import '../services/api_service.dart';
 import '../widgets/common_ui.dart';
-import 'student_shell.dart';
+import 'customer_shell.dart';
 
-class StudentOrdersScreen extends StatefulWidget {
-  const StudentOrdersScreen({super.key});
+class CustomerOrdersScreen extends StatefulWidget {
+  const CustomerOrdersScreen({super.key});
 
   @override
-  State<StudentOrdersScreen> createState() => _StudentOrdersScreenState();
+  State<CustomerOrdersScreen> createState() => _CustomerOrdersScreenState();
 }
 
-class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
+class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
   final OrderManager _orderManager = OrderManager();
 
   // SaveBite matte palette
@@ -48,7 +48,7 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
     if (mounted) setState(() {});
   }
 
-  /// Students cannot mark their own pickup complete — that was a loophole that
+  /// Customers cannot mark their own pickup complete — that was a loophole that
   /// let anyone clear stock without the vendor. This shows the pass instead and
   /// re-syncs with the server, so the status flips once the vendor verifies.
   void _showPickupPass(MysteryBoxOrder order) async {
@@ -58,7 +58,7 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text(
-          "Show This Code",
+          "Your Pickup Code",
           style: GoogleFonts.playfairDisplay(fontWeight: FontWeight.bold),
         ),
         content: Column(
@@ -74,9 +74,9 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
               child: Text(
                 order.pickupCode,
                 style: GoogleFonts.jetBrainsMono(
-                  fontSize: 26,
+                  fontSize: 34,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: 2,
+                  letterSpacing: 8,
                   color: _tealPrimary,
                 ),
               ),
@@ -100,6 +100,63 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
     );
     // Re-sync in case the vendor confirmed while the pass was on screen.
     _refreshOrders();
+  }
+
+  /// Cancelling puts the box back on the shop's shelf and refunds the full
+  /// amount in one server transaction, so the confirmation states exactly
+  /// that before anything is reversed.
+  Future<void> _confirmCancel(MysteryBoxOrder order) async {
+    final orderId = order.orderId;
+    if (orderId == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          'Cancel this rescue?',
+          style: GoogleFonts.playfairDisplay(fontWeight: FontWeight.bold, fontSize: 20),
+        ),
+        content: Text(
+          '₹${order.paidPrice.toStringAsFixed(0)} goes back to your original payment method, '
+          'and the box returns to the shelf for someone else to rescue.',
+          style: GoogleFonts.inter(fontSize: 13, height: 1.45, color: Colors.black54),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep it'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              'Cancel & refund',
+              style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final result = await ApiService.cancelOrder(orderId: orderId);
+    if (!mounted) return;
+
+    final ok = result['success'] == true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: ok ? _tealPrimary : Colors.red.shade700,
+        content: Text(
+          (result['message'] ?? (ok ? 'Order cancelled and refunded.' : 'Could not cancel this order.')).toString(),
+          style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+
+    // The server is the authority on stock and status — re-sync the list.
+    await _refreshOrders();
+    if (mounted) setState(() {});
   }
 
   void _showRatingDialog(MysteryBoxOrder order) {
@@ -367,13 +424,13 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      "Surplus meals from campus bakeries & cafes are waiting for you at up to 70% off!",
+                      "Surplus meals from nearby bakeries & cafes are waiting for you at up to 70% off!",
                       textAlign: TextAlign.center,
                       style: GoogleFonts.inter(color: Colors.black54, fontSize: 13, height: 1.4),
                     ),
                     const SizedBox(height: 20),
                     ElevatedButton.icon(
-                      onPressed: () => StudentShell.switchTab(0),
+                      onPressed: () => CustomerShell.switchTab(0),
                       icon: const Icon(Icons.explore_rounded, size: 18),
                       label: Text(
                         "Explore Mystery Boxes",
@@ -565,69 +622,15 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
                   ],
                 ),
 
-                const SizedBox(height: 10),
-                WeatherNudge(
-                  latitude: order.latitude,
-                  longitude: order.longitude,
-                  closingText:
-                      "${order.closingTime.hour}:${order.closingTime.minute.toString().padLeft(2, '0')}",
-                ),
-                const SizedBox(height: 6),
-                Divider(color: Colors.grey.withValues(alpha: 0.2)),
                 const SizedBox(height: 12),
 
-                // Digital Pickup QR & Code Pass
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: _cream,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: Colors.black.withValues(alpha: 0.05)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
-                        ),
-                        child: const Icon(Icons.qr_code_2_rounded, size: 56, color: _tealPrimary),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              "Pickup Pass Code",
-                              style: GoogleFonts.inter(
-                                fontSize: 11,
-                                color: Colors.black54,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              order.pickupCode,
-                              style: GoogleFonts.inter(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 2.0,
-                                color: _charcoal,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              "Show this code or QR at the counter",
-                              style: GoogleFonts.inter(fontSize: 11, color: Colors.black45),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                // The only thing that works at the counter: the 4-digit code.
+                PickupCodePanel(code: order.pickupCode),
+                const SizedBox(height: 6),
+                Text(
+                  "Read these 4 digits to the staff at the counter.",
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(fontSize: 11, color: Colors.black45),
                 ),
 
                 const SizedBox(height: 18),
@@ -637,7 +640,7 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => StudentShell.switchTab(1),
+                        onPressed: () => CustomerShell.switchTab(1),
                         icon: const Icon(Icons.navigation_outlined, size: 18),
                         label: Text(
                           "View Route",
@@ -654,9 +657,9 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
                     const SizedBox(width: 12),                      Expanded(
                         child: ElevatedButton.icon(
                           onPressed: () => _showPickupPass(order),
-                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                          icon: const Icon(Icons.confirmation_number_outlined, size: 18),
                           label: Text(
-                            "Show Pass",
+                            "Show Code",
                             style: GoogleFonts.inter(fontWeight: FontWeight.bold),
                           ),
                         style: ElevatedButton.styleFrom(
@@ -670,6 +673,21 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
                     ),
                   ],
                 ),
+
+                // Quiet escape hatch: plans change, and cancelling here returns
+                // the box to the shop instead of leaving stock stranded.
+                TextButton.icon(
+                  onPressed: () => _confirmCancel(order),
+                  icon: const Icon(Icons.close_rounded, size: 15),
+                  label: Text(
+                    "Can't make it? Cancel & refund",
+                    style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.black45,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
               ],
             ),
           ),
@@ -680,7 +698,7 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
 
   Widget _buildPastOrderCard(MysteryBoxOrder order) {
     return InkWell(
-      // Tapping a rescued box lets the student rate that vendor — the rating
+      // Tapping a rescued box lets the customer rate that vendor — the rating
       // flow now has a real entry point instead of being unreachable.
       onTap: () => _showRatingDialog(order),
       borderRadius: BorderRadius.circular(18),
@@ -772,7 +790,7 @@ class _StudentOrdersScreenState extends State<StudentOrdersScreen> {
               const Icon(Icons.eco_rounded, color: Color(0xFF80CBC4), size: 16),
               const SizedBox(width: 8),
               Text(
-                "YOUR CAMPUS RESCUE IMPACT",
+                "YOUR FOOD RESCUE IMPACT",
                 style: GoogleFonts.inter(
                   color: const Color(0xFF80CBC4),
                   fontSize: 11,

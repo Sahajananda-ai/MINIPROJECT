@@ -17,14 +17,14 @@ class _ChatMessage {
 /// It answers questions about what's available right now, the best deals,
 /// prices, and how pickup works, using the server's /ai/chat endpoint so
 /// answers reflect real shops and prices, not guesses.
-class StudentChatScreen extends StatefulWidget {
-  const StudentChatScreen({super.key});
+class CustomerChatScreen extends StatefulWidget {
+  const CustomerChatScreen({super.key});
 
   @override
-  State<StudentChatScreen> createState() => _StudentChatScreenState();
+  State<CustomerChatScreen> createState() => _CustomerChatScreenState();
 }
 
-class _StudentChatScreenState extends State<StudentChatScreen> {
+class _CustomerChatScreenState extends State<CustomerChatScreen> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scroll = ScrollController();
   final List<_ChatMessage> _messages = [];

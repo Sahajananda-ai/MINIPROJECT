@@ -4,8 +4,8 @@ import '../services/api_service.dart';
 import '../services/session_service.dart';
 import 'role_selection.dart';
 
-class StudentProfileScreen extends StatelessWidget {
-  const StudentProfileScreen({super.key});
+class CustomerProfileScreen extends StatelessWidget {
+  const CustomerProfileScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -14,7 +14,7 @@ class StudentProfileScreen extends StatelessWidget {
     // One shared impact formula (ImpactStats) — the Pickups screen used a
     // different one, so the same rescue showed two different CO₂ numbers.
     final impact = orderManager.impact;
-    final displayName = session.name ?? 'SaveBite Student';
+    final displayName = session.name ?? 'SaveBite Customer';
     final displayEmail = session.email ?? 'Not signed in';
 
     return Scaffold(
@@ -41,7 +41,7 @@ class StudentProfileScreen extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            // Student Card
+            // Customer Card
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -84,10 +84,10 @@ class StudentProfileScreen extends StatelessWidget {
                             borderRadius: BorderRadius.circular(10),
                           ),
                           // Badge is earned, not decorative: it appears once a
-                          // student has actually rescued their first box.
+                          // customer has actually rescued their first box.
                           child: Text(
                             impact.mealsRescued > 0
-                                ? "🎓 Campus Food Hero"
+                                ? "🌱 Food Rescue Hero"
                                 : "🌱 Ready to rescue food",
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.deepOrange),
                           ),
@@ -155,20 +155,6 @@ class StudentProfileScreen extends StatelessWidget {
             const SizedBox(height: 24),
 
             // Navigation & Quick Settings
-            // NOTE: the old "Switch to Vendor Mode" tile let any student open the
-            // vendor portal. A vendor account now comes from the server token, so
-            // there is nothing to switch into from here.
-            _buildActionTile(
-              icon: Icons.radar_rounded,
-              title: "Geofence Notifications",
-              subtitle: "Alerts enabled for shops within 2.0 km",
-              color: const Color(0xFF006C5B),
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Geofence notifications active for 2km campus radius.")),
-                );
-              },
-            ),
 
             _buildActionTile(
               icon: Icons.logout_rounded,
@@ -193,7 +179,7 @@ class StudentProfileScreen extends StatelessWidget {
                   applicationName: "Mystery Box Food Rescue",
                   applicationVersion: "1.0.0 (Phase 1)",
                   children: const [
-                    Text("• Hyperlocal food rescue connecting campus students with nearby food stores."),
+                    Text("• Hyperlocal food rescue connecting customers with nearby food stores."),
                     SizedBox(height: 6),
                     Text("• Dynamic Decay Pricing: Food prices automatically decay as store closing time approaches."),
                     SizedBox(height: 6),

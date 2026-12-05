@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'screens/onboarding.dart';
-import 'screens/student_shell.dart';
+import 'screens/customer_shell.dart';
 import 'screens/vendor_dashboard.dart';
 import 'services/session_service.dart';
 import 'theme/savebite_theme.dart';
@@ -20,7 +20,7 @@ Future<void> main() async {
   runApp(const SaveBiteApp());
 }
 
-/// Decides where the app starts: a signed-in student goes to their shell, a
+/// Decides where the app starts: a signed-in customer goes to their shell, a
 /// signed-in vendor to their portal, and everyone else to onboarding.
 class EntryRouter extends StatelessWidget {
   const EntryRouter({super.key});
@@ -30,7 +30,7 @@ class EntryRouter extends StatelessWidget {
     final session = SessionService();
     if (!session.isLoaded) return const _BrandSplash();
     if (session.isVendor) return const VendorDashboardScreen();
-    if (session.isStudent) return const StudentShell();
+    if (session.isCustomer) return const CustomerShell();
     return const OnboardingScreen();
   }
 }

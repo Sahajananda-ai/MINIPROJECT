@@ -4,7 +4,7 @@ import 'dart:async';
 import '../services/order_manager.dart';
 import '../services/api_service.dart';
 import '../widgets/common_ui.dart';
-import 'student_shell.dart';
+import 'customer_shell.dart';
 
 class CheckoutScreen extends StatefulWidget {
   final dynamic deal;
@@ -130,7 +130,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _timer?.cancel();
 
     if (orderRes != null && orderRes['order_id'] != null) {
-      final realPickupCode = orderRes['pickup_code'] ?? "SB-$dealId";
+      final realPickupCode = orderRes['pickup_code'] ?? "----";
       final vendorDisplayName = orderRes['vendor_name'] ?? vendor['name'] ?? 'Mystery Box Partner';
 
       // Register the server-confirmed order (server is the authority)
@@ -147,7 +147,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       // Stock conflict or backend failure
       final msg = orderRes != null && orderRes['detail'] != null
           ? orderRes['detail'].toString()
-          : "Inventory full or already claimed by another student. No payment was deducted.";
+          : "Inventory full or already claimed by another customer. No payment was deducted.";
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -234,53 +234,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
             const SizedBox(height: 18),
 
-            // Passcode Card
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE8F5E9),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.green.shade200),
-              ),
-              child: Column(
-                children: [
-                  const Icon(Icons.qr_code_2_rounded, size: 90, color: Color(0xFF006C5B)),
-                  const SizedBox(height: 6),
-                  Text(
-                    "DIGITAL PICKUP PASS",
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.2,
-                      color: Colors.green.shade800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.green.shade300),
-                    ),
-                    child: Text(
-                      pickupCode,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 2,
-                        color: Color(0xFF006C5B),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    "Show this passcode or QR to cashier upon arrival",
-                    style: TextStyle(fontSize: 11, color: Colors.grey),
-                  ),
-                ],
-              ),
+            // Pickup pass — four digits, large enough to read across a counter
+            PickupCodePanel(code: pickupCode),
+            const SizedBox(height: 10),
+            const Text(
+              "Read these 4 digits to the staff when you arrive.",
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: Colors.grey),
             ),
             const SizedBox(height: 22),
 
@@ -300,7 +260,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     onPressed: () {
                       Navigator.pop(ctx); // Close modal
                       Navigator.pop(context); // Close checkout
-                      StudentShell.switchTab(2); // Jump to My Pickups
+                      CustomerShell.switchTab(2); // Jump to My Pickups
                     },
                   ),
                 ),
@@ -318,7 +278,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     onPressed: () {
                       Navigator.pop(ctx); // Close modal
                       Navigator.pop(context); // Close checkout
-                      StudentShell.switchTab(1); // Jump to Radar Map
+                      CustomerShell.switchTab(1); // Jump to Radar Map
                     },
                   ),
                 ),
@@ -535,7 +495,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   const Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text("Green Campus Packaging Fee", style: TextStyle(color: Colors.grey, fontSize: 13)),
+                      Text("Green Packaging Fee", style: TextStyle(color: Colors.grey, fontSize: 13)),
                       Text("FREE", style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
                     ],
                   ),

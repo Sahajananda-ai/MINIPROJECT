@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/session_service.dart';
 import 'auth_screen.dart';
-import 'student_shell.dart';
+import 'customer_shell.dart';
 import 'vendor_dashboard.dart';
 
 class RoleSelectionScreen extends StatefulWidget {
@@ -17,7 +17,7 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
   late AnimationController _controller;
   late Animation<double> _fadeIn;
   late Animation<Offset> _slideUp;
-  late Animation<Offset> _slideStudent;
+  late Animation<Offset> _slideCustomer;
   late Animation<Offset> _slideVendor;
 
   // SaveBite warm matte palette
@@ -42,7 +42,7 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
       parent: _controller,
       curve: const Interval(0.0, 0.6, curve: Curves.easeOutCubic),
     ));
-    _slideStudent = Tween<Offset>(begin: const Offset(0, 0.3), end: Offset.zero)
+    _slideCustomer = Tween<Offset>(begin: const Offset(0, 0.3), end: Offset.zero)
         .animate(CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.2, 0.8, curve: Curves.easeOutCubic),
@@ -68,7 +68,9 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
   void _pickRole(String role) {
     final session = SessionService();
     if (session.isAuthenticated && session.role == role) {
-      _navigateTo(role == 'student' ? const StudentShell() : const VendorDashboardScreen());
+      _navigateTo(role == SessionService.customerRole
+          ? const CustomerShell()
+          : const VendorDashboardScreen());
       return;
     }
     if (session.isAuthenticated) {
@@ -191,18 +193,18 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
 
                   const SizedBox(height: 28),
 
-                  // Student Card
+                  // Customer Card
                   SlideTransition(
-                    position: _slideStudent,
+                    position: _slideCustomer,
                     child: FadeTransition(
                       opacity: _fadeIn,
                       child: _RoleCard(
                         imageAsset: 'assets/images/hero_food_rescue.jpg',
-                        icon: Icons.school_rounded,
-                        title: "I'm a Student",
-                        subtitle: 'Discover surplus mystery boxes from nearby shops at 50-70% off',
+                        icon: Icons.shopping_bag_rounded,
+                        title: "I'm a Customer",
+                        subtitle: 'Discover surplus mystery boxes from shops near you at 50-70% off',
                         accentColor: _warmAmber,
-                        onTap: () => _pickRole('student'),
+                        onTap: () => _pickRole(SessionService.customerRole),
                       ),
                     ),
                   ),
@@ -238,7 +240,7 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
                           Icon(Icons.swap_horiz_rounded, size: 16, color: _charcoal.withValues(alpha: 0.35)),
                           const SizedBox(width: 6),
                           Text(
-                            'You can switch roles anytime from settings',
+                            'You can switch roles anytime from your profile',
                             style: GoogleFonts.inter(
                               color: _charcoal.withValues(alpha: 0.4),
                               fontSize: 12,

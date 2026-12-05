@@ -48,11 +48,13 @@ class ApiService {
 
   // ───────────────────────── AUTHENTICATION ─────────────────────────
 
-  static Future<Map<String, dynamic>?> registerStudent({
+  static Future<Map<String, dynamic>?> registerCustomer({
     required String name,
     required String email,
     required String password,
   }) async {
+    // The backend's wire name for this account type is still "student";
+    // renaming it would break every account already in the database.
     return _authCall('/auth/register/student', {
       'name': name,
       'email': email,
@@ -178,12 +180,77 @@ class ApiService {
     }
   }
 
-  /// Fetches all active deals, including the LIVE decayed `current_price`.
-  static Future<List<dynamic>> getActiveDeals() async {
-    final response = await http.get(
-      Uri.parse('$baseUrl/deals/active'),
-      headers: _headers(json: false),
-    );
+  /// The signed-in vendor's own listings, newest first, with live price,
+  /// boxes left and how many boxes actually sold.
+  static Future<List<dynamic>> getMyDeals() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/deals/mine'),
+            headers: _headers(json: false),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as List<dynamic>;
+      }
+      debugPrint("getMyDeals HTTP ${response.statusCode}");
+    } catch (e) {
+      debugPrint("getMyDeals error: $e");
+    }
+    return [];
+  }
+
+  /// Pauses (active: false) or resumes (active: true) one of the vendor's
+  /// listings. Paused boxes vanish from the customer feed immediately, while
+  /// orders that are already paid stay valid for pickup.
+  static Future<Map<String, dynamic>> setDealActive({
+    required int dealId,
+    required bool active,
+  }) async {
+    try {
+      final response = await http
+          .patch(
+            Uri.parse('$baseUrl/deals/$dealId'),
+            headers: _headers(),
+            body: jsonEncode({"is_active": active}),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) return data;
+      return {
+        'success': false,
+        'message': data['detail'] ?? 'Could not update this listing.',
+      };
+    } catch (e) {
+      debugPrint("setDealActive error: $e");
+      return {'success': false, 'message': 'Backend unreachable. Please try again.'};
+    }
+  }
+
+  /// Fetches active deals, including the LIVE decayed `current_price`.
+  ///
+  /// Passing [lat]/[lng] turns this into a true hyperlocal feed: the server
+  /// returns only shops inside [radiusMeters] (default 2 km), nearest first,
+  /// each with a `distance_m`. Without coordinates every active box is
+  /// returned, so the feed still works when location permission is denied.
+  static Future<List<dynamic>> getActiveDeals({
+    double? lat,
+    double? lng,
+    int radiusMeters = 2000,
+  }) async {
+    final params = <String, String>{};
+    if (lat != null && lng != null) {
+      params['lat'] = lat.toStringAsFixed(6);
+      params['lng'] = lng.toStringAsFixed(6);
+      params['radius'] = radiusMeters.toString();
+    }
+    final uri = params.isEmpty
+        ? Uri.parse('$baseUrl/deals/active')
+        : Uri.parse('$baseUrl/deals/active').replace(queryParameters: params);
+
+    final response = await http.get(uri, headers: _headers(json: false));
 
     if (response.statusCode == 200) {
       return jsonDecode(response.body);
@@ -192,7 +259,7 @@ class ApiService {
     }
   }
 
-  /// Reserves a deal for the signed-in student (5 minute lock).
+  /// Reserves a deal for the signed-in customer (5 minute lock).
   static Future<Map<String, dynamic>?> reserveDeal({
     required int dealId,
   }) async {
@@ -214,15 +281,15 @@ class ApiService {
     }
   }
 
-  /// Updates the signed-in student's GPS location in PostGIS.
-  static Future<bool> updateStudentLocation({
-    required int studentId,
+  /// Updates the signed-in customer's GPS location in PostGIS.
+  static Future<bool> updateCustomerLocation({
+    required int customerId,
     required double latitude,
     required double longitude,
   }) async {
     try {
       final response = await http.put(
-        Uri.parse('$baseUrl/students/$studentId/location?latitude=$latitude&longitude=$longitude'),
+        Uri.parse('$baseUrl/students/$customerId/location?latitude=$latitude&longitude=$longitude'),
         headers: _headers(json: false),
       );
       return response.statusCode == 200;
@@ -263,7 +330,33 @@ class ApiService {
     }
   }
 
-  /// Fetches the signed-in student's real orders from the server.
+  /// Cancels a not-yet-collected order and refunds the paid price.
+  ///
+  /// The server restores the stock and releases the pickup code in the same
+  /// transaction, so the box genuinely goes back on sale for someone else.
+  static Future<Map<String, dynamic>> cancelOrder({required int orderId}) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/deals/orders/$orderId/cancel'),
+            headers: _headers(),
+            body: jsonEncode({}),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) return data;
+      return {
+        'success': false,
+        'message': data['detail'] ?? 'Could not cancel this order.',
+      };
+    } catch (e) {
+      debugPrint("Cancel order error: $e");
+      return {'success': false, 'message': 'Backend unreachable. Please try again.'};
+    }
+  }
+
+  /// Fetches the signed-in customer's real orders from the server.
   static Future<List<dynamic>> getMyOrders() async {
     try {
       final response = await http
@@ -550,7 +643,7 @@ class ApiService {
         '?format=jsonv2&zoom=16&lat=$latitude&lon=$longitude',
       );
       final response = await http.get(url, headers: {
-        'User-Agent': 'SaveBiteApp/1.0 (campus food-rescue demo)',
+        'User-Agent': 'SaveBiteApp/1.0 (food-rescue app)',
       }).timeout(const Duration(seconds: 6));
 
       String? result;

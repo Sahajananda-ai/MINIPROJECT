@@ -3,7 +3,7 @@ import '../services/api_service.dart';
 import '../services/weather_service.dart';
 import '../theme/savebite_theme.dart';
 
-/// Shared building blocks used across the student and vendor flows so every
+/// Shared building blocks used across the customer and vendor flows so every
 /// screen presents information the same professional way.
 ///
 /// Everything here is presentation-only — it takes data and callbacks from the
@@ -497,6 +497,95 @@ class _WeatherNudgeState extends State<WeatherNudge> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The customer's pickup pass, rendered as four large digits.
+///
+/// This replaced the decorative QR glyph: there is no scanner in the app, so
+/// the only thing that actually works at the counter is the number. One widget
+/// keeps checkout, pickups, home and the map showing it the same way.
+class PickupCodePanel extends StatelessWidget {
+  final String code;
+  final bool compact;
+  final String label;
+
+  const PickupCodePanel({
+    super.key,
+    required this.code,
+    this.compact = false,
+    this.label = 'PICKUP CODE',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final digits = code.replaceAll(RegExp(r'\D'), '');
+    final isShortCode = digits.isNotEmpty && digits.length <= 6;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 16,
+        vertical: compact ? 10 : 14,
+      ),
+      decoration: BoxDecoration(
+        color: SaveBiteTheme.tealWash,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: SaveBiteTheme.tealPrimary.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: SaveBiteTheme.body(
+              size: compact ? 9.5 : 10.5,
+              w: FontWeight.w800,
+              color: SaveBiteTheme.tealPrimary,
+            ).copyWith(letterSpacing: 1.2),
+          ),
+          SizedBox(height: compact ? 6 : 10),
+          if (isShortCode)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: digits.split('').map((d) {
+                return Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: compact ? 30 : 46,
+                  height: compact ? 38 : 56,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: SaveBiteTheme.white,
+                    borderRadius: BorderRadius.circular(compact ? 8 : 12),
+                    border: Border.all(
+                      color: SaveBiteTheme.tealPrimary.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Text(
+                    d,
+                    style: SaveBiteTheme.body(
+                      size: compact ? 17 : 26,
+                      w: FontWeight.w900,
+                      color: SaveBiteTheme.charcoal,
+                    ),
+                  ),
+                );
+              }).toList(),
+            )
+          else
+            Text(
+              code,
+              style: SaveBiteTheme.body(
+                size: compact ? 16 : 22,
+                w: FontWeight.w900,
+                color: SaveBiteTheme.charcoal,
+              ).copyWith(letterSpacing: 2),
+            ),
         ],
       ),
     );
