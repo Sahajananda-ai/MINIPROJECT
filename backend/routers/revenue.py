@@ -35,8 +35,8 @@ def revenue_config():
         "notes": [
             "The student pays the listed price. No booking fee is added at checkout.",
             "A box that is paid for but never collected is refunded in full and earns nothing.",
-            "SaveBite earns a 5% platform share of the gross price on every collected box.",
-            "The vendor receives the remaining 95% as payout.",
+            "SaveBite earns an 8% platform share of the gross price on every collected box.",
+            "The vendor receives the remaining 92% as payout.",
         ],
         "worked_example": revenue_engine.split_amount(120),
     }

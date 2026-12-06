@@ -34,11 +34,11 @@ COMMISSION_TIERS = [
     (0, 0.20, "New Partner"),
 ]
 
-# The Company's cut: a fixed 5% of the gross price of every collected box.
+# The Company's cut: a fixed 8% of the gross price of every collected box.
 # The vendor receives: vendor_payout = gross - platform_share.
 # The commission tier still describes the overall marketplace take rate; the
 # platform share is the part of it that SaveBite actually keeps.
-PLATFORM_SHARE_RATE = 0.05  # 5% platform share of gross, rounded first
+PLATFORM_SHARE_RATE = 0.08  # 8% platform share of gross, rounded first
 
 # Rough impact constants used for reporting only (not for pricing).
 KG_FOOD_PER_BOX = 0.9
@@ -97,7 +97,7 @@ def split_amount(gross: float, platform_share_rate: float = PLATFORM_SHARE_RATE)
     Rounds once (the platform share) and derives the payout, so the two numbers
     always reconcile to the gross amount to the paisa.
 
-    platform_share_rate: fraction of gross that SaveBite/Company keeps (default 5%).
+    platform_share_rate: fraction of gross that SaveBite/Company keeps (default 8%).
     """
     gross = round(float(gross), 2)
     platform_share = round(gross * platform_share_rate, 2)
