@@ -102,6 +102,34 @@ def fetch_order(order_id: str) -> dict[str, Any]:
     return _request("GET", f"/v1/orders/{order_id}")
 
 
+def fetch_payment(payment_id: str) -> dict[str, Any]:
+    """Reads a payment: captured amount, amount already refunded, notes."""
+    return _request("GET", f"/v1/payments/{payment_id}")
+
+
+def refund_payment(
+    payment_id: str,
+    amount_paise: int,
+    notes: dict[str, str],
+) -> dict[str, Any]:
+    """Sends money back to the customer's original payment method.
+
+    A partial amount is allowed by Razorpay, but SaveBite always refunds what is
+    still owed, so a second call for the same payment is guarded by the caller
+    (see services/refunds.py).
+    """
+    return _request(
+        "POST",
+        f"/v1/payments/{payment_id}/refund",
+        {
+            "amount": int(amount_paise),
+            "speed": "normal",
+            "notes": notes,
+            "receipt": f"sb-refund-{payment_id}"[:40],
+        },
+    )
+
+
 def checkout_signature(order_id: str, payment_id: str) -> str:
     """HMAC the checkout returns, rebuilt with the key secret."""
     message = f"{order_id}|{payment_id}".encode()

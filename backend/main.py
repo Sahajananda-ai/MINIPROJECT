@@ -41,6 +41,10 @@ def init_database_and_migrations():
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_razorpay_payment_id "
                 "ON orders (razorpay_payment_id) WHERE razorpay_payment_id IS NOT NULL;",
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_client_request_id ON orders (client_request_id);",
+                # Refund provenance: a gateway refund id only exists when money moved
+                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_id VARCHAR;",
+                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refund_amount DOUBLE PRECISION;",
+                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refunded_at timestamptz;",
                 # Idempotency: one live order per student per deal
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_orders_live_deal_student ON orders (deal_id, student_id) "
                 "WHERE status IN ('RESERVED', 'PAID');",

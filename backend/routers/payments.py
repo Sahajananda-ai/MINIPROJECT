@@ -16,6 +16,7 @@ duplicate webhook or a retried verify cannot issue two boxes.
 """
 
 import json
+import logging
 import time
 from typing import Any
 
@@ -27,10 +28,11 @@ from ..core.config import settings
 from ..database import get_db
 from ..dependencies import require_student
 from ..routers import deals
-from ..services import decay_pricing, razorpay_gateway
+from ..services import decay_pricing, razorpay_gateway, refunds
 from ..services.razorpay_gateway import GatewayError
 
 router = APIRouter(prefix="/payments", tags=["Payments (Razorpay)"])
+logger = logging.getLogger("savebite.payments")
 
 
 def _require_gateway() -> None:
@@ -160,12 +162,33 @@ def verify_payment(
             razorpay_payment_id=request.razorpay_payment_id,
         )
     except HTTPException as exc:
-        # Money moved but the box cannot be issued (hold expired, sold out).
-        # Report it plainly so the customer can ask for a refund instead of
-        # silently seeing a charge with no pass.
+        # Money moved but the box cannot be issued (hold expired, sold out,
+        # claimed by someone else). Send it back through Razorpay now, rather
+        # than leaving a charge behind with only a promise attached.
+        try:
+            refund = refunds.refund_payment(request.razorpay_payment_id, reason="fulfilment_failed")
+        except GatewayError as refund_exc:
+            logger.error(
+                "Payment %s captured but refund failed: %s",
+                request.razorpay_payment_id,
+                refund_exc.message,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"{exc.detail} Your payment ({request.razorpay_payment_id}) was captured, but the "
+                    "automatic refund could not be sent just now. No box was issued; quote this "
+                    "reference to support and the money will be returned in full."
+                ),
+            )
+
         raise HTTPException(
             status_code=exc.status_code,
-            detail=f"{exc.detail} Your payment reference is {request.razorpay_payment_id}; it will be refunded.",
+            detail=(
+                f"{exc.detail} Nothing was charged in the end: "
+                f"₹{refund.amount:.0f} has been refunded to your original payment method"
+                + (f" (refund {refund.refund_id})." if refund.refund_id else ".")
+            ),
         )
 
     return deals._order_payload(
@@ -236,6 +259,22 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
             require_hold=False,
         )
     except HTTPException as exc:
-        return {"status": "ignored", "reason": str(exc.detail)}
+        # Same rule as /verify: money that landed without a box goes back.
+        try:
+            refund = refunds.refund_payment(payment_id, reason="webhook_fulfilment_failed")
+        except GatewayError as refund_exc:
+            logger.error("Webhook payment %s captured but refund failed: %s", payment_id, refund_exc.message)
+            # 502 makes Razorpay retry the webhook, which retries the refund.
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not issue the box or refund it yet: {refund_exc.message}",
+            )
+        return {
+            "status": "refunded",
+            "reason": str(exc.detail),
+            "refund_id": refund.refund_id,
+            "amount": refund.amount,
+            "already_refunded": refund.already_refunded,
+        }
 
     return {"status": "processed", "order_id": order.id}

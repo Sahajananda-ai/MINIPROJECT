@@ -32,6 +32,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   bool? _gatewayConfigured;
   String _gatewayMode = 'demo';
 
+  /// Set when `/payments/config` could not be read at all. That is different
+  /// from the server saying "no keys": an unreadable config means we do not
+  /// know whether this server takes real money, so checkout must stop instead
+  /// of quietly inventing a simulated order.
+  String? _paymentConfigError;
+
   /// Idempotency key: one per checkout attempt, reused on retry so a flaky
   /// connection can never create a second order for the same payment.
   late final String _requestId =
@@ -111,25 +117,79 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   void _processPayment() async {
     setState(() => _isProcessingPayment = true);
 
-    if (_gatewayConfigured == null) {
-      await _loadPaymentConfig();
+    // Never guess. If the server's payment state is unknown, ask again and stop
+    // when the answer still does not arrive.
+    if (_gatewayConfigured == null && !await _loadPaymentConfig()) {
       if (!mounted) return;
+      setState(() => _isProcessingPayment = false);
+      _showPaymentProblem(
+        _paymentConfigError ??
+            'We could not check the payment options, so no order was placed. Please try again.',
+      );
+      return;
     }
+    if (!mounted) return;
 
     if (_gatewayConfigured == true) {
       await _payWithRazorpay();
-    } else {
+    } else if (_gatewayConfigured == false) {
       await _completeWithoutGateway();
+    } else {
+      setState(() => _isProcessingPayment = false);
     }
   }
 
-  Future<void> _loadPaymentConfig() async {
+  /// Reads the server's payment capability. Returns false only when the answer
+  /// is genuinely unknown; a reply of `configured: false` is a valid answer.
+  Future<bool> _loadPaymentConfig() async {
+    if (mounted) {
+      setState(() => _paymentConfigError = null);
+    }
     final config = await ApiService.getPaymentConfig();
-    if (!mounted) return;
+    if (!mounted) return false;
+
+    if (config == null) {
+      setState(() {
+        _gatewayConfigured = null;
+        _paymentConfigError =
+            'We could not reach the payment server, so no order was placed and nothing was charged. Check your connection and try again.';
+      });
+      return false;
+    }
+
     setState(() {
-      _gatewayConfigured = config?['configured'] == true;
-      _gatewayMode = config?['mode']?.toString() ?? 'demo';
+      _gatewayConfigured = config['configured'] == true;
+      _gatewayMode = config['mode']?.toString() ?? 'demo';
+      _paymentConfigError = null;
     });
+    return true;
+  }
+
+  String get _paymentTitle {
+    if (_paymentConfigError != null) return "Payment unavailable";
+    if (_gatewayConfigured == true) return "Secure UPI / card payment";
+    if (_gatewayConfigured == false) return "Demo checkout";
+    return "Checking payment options…";
+  }
+
+  String get _paymentExplain {
+    if (_paymentConfigError != null) return _paymentConfigError!;
+    if (_gatewayConfigured == true) {
+      return "Razorpay handles the payment and we check its signature on our server before the box leaves the shelf. If the box cannot be issued, the same payment is refunded automatically.";
+    }
+    if (_gatewayConfigured == false) {
+      return "This server has no Razorpay keys, so the order is simulated and no money is charged. Add test keys to backend/.env for a real checkout.";
+    }
+    return "Asking the server which payment methods are available.";
+  }
+
+  String _payLabel(double price) {
+    if (_paymentConfigError != null) return "Payment options unavailable";
+    if (_gatewayConfigured == true) return "Pay ₹${price.toStringAsFixed(0)} securely";
+    if (_gatewayConfigured == false) {
+      return "Confirm demo order · ₹${price.toStringAsFixed(0)}";
+    }
+    return "Checking payment options…";
   }
 
   /// Real money. The server fixes the amount, Razorpay collects the payment, and
@@ -638,10 +698,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Icon(
-                      _gatewayConfigured == true
-                          ? Icons.lock_rounded
-                          : Icons.science_outlined,
-                      color: const Color(0xFF006C5B),
+                      _paymentConfigError != null
+                          ? Icons.cloud_off_rounded
+                          : (_gatewayConfigured == true
+                              ? Icons.lock_rounded
+                              : Icons.science_outlined),
+                      color: _paymentConfigError != null
+                          ? const Color(0xFFC62828)
+                          : const Color(0xFF006C5B),
                       size: 20,
                     ),
                   ),
@@ -654,11 +718,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                _gatewayConfigured == null
-                                    ? "Checking payment options…"
-                                    : (_gatewayConfigured == true
-                                        ? "Secure UPI / card payment"
-                                        : "Demo checkout"),
+                                _paymentTitle,
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                               ),
                             ),
@@ -678,11 +738,30 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          _gatewayConfigured == true
-                              ? "Razorpay handles the payment and we verify the signature on our server before the box leaves the shelf."
-                              : "This server has no Razorpay keys, so the order is simulated. Add test keys to backend/.env for a real checkout.",
+                          _paymentExplain,
                           style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.grey[700]),
                         ),
+                        if (_paymentConfigError != null) ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: _isProcessingPayment
+                                  ? null
+                                  : () async {
+                                      setState(() => _isProcessingPayment = false);
+                                      await _loadPaymentConfig();
+                                    },
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text("Retry payment check"),
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFF006C5B),
+                                padding: EdgeInsets.zero,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -697,7 +776,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               width: double.infinity,
               height: 54,
               child: ElevatedButton(
-                onPressed: (_timeLeft > 0 && !_isProcessingPayment) ? _processPayment : null,
+                onPressed: (_timeLeft > 0 &&
+                        !_isProcessingPayment &&
+                        _paymentConfigError == null)
+                    ? _processPayment
+                    : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF006C5B),
                   foregroundColor: Colors.white,
@@ -724,16 +807,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
-                            _gatewayConfigured == true
-                                ? Icons.lock_outline_rounded
-                                : Icons.play_arrow_rounded,
+                            _paymentConfigError != null
+                                ? Icons.cloud_off_rounded
+                                : (_gatewayConfigured == true
+                                    ? Icons.lock_outline_rounded
+                                    : Icons.play_arrow_rounded),
                             size: 18,
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            _gatewayConfigured == true
-                                ? "Pay ₹${reservedPrice.toStringAsFixed(0)} securely"
-                                : "Confirm demo order · ₹${reservedPrice.toStringAsFixed(0)}",
+                            _payLabel(reservedPrice),
                             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                           ),
                         ],

@@ -59,14 +59,20 @@ python -m venv .venv
 Tables and columns are **created automatically on startup** — no migration step needed.
 Interactive API docs: <http://127.0.0.1:8000/docs>
 
-Optional `.env` in the repo root (all have safe local defaults):
+Optional `backend/.env` (all have safe local defaults; see `backend/.env.example`):
 
 ```
 AUTH_SECRET_KEY=change-me-in-production
 GEMINI_API_KEY=            # AI mystery-box descriptions (falls back to templates)
 RAZORPAY_KEY_ID=           # real payments (test mode)
 RAZORPAY_KEY_SECRET=
+RAZORPAY_WEBHOOK_SECRET=   # optional, for payments that finish with the tab closed
 ```
+
+**Real card/UPI payments:** follow [`docs/RAZORPAY_SETUP.md`](docs/RAZORPAY_SETUP.md) —
+it covers getting the free test keys, where to put them, the test card, webhooks and how
+refunds work. With no keys the server says so and the app labels checkout as a demo
+instead of pretending to charge.
 
 ### 3. Start the Flutter app
 
@@ -91,7 +97,7 @@ flutter build web --release
    start price, minimum price, quantity, and closing time.
 3. **Register a student** — `POST /auth/register/student`, then browse `GET /deals/active`,
    `POST /deals/reserve` (5-minute hold), and `POST /deals/orders/create` to pay and get a
-   pickup code like `SB-C9B32RYT`.
+   4-digit pickup code the customer reads out at the counter.
 4. **Vendor redeems** — `POST /deals/orders/verify-pickup` with the vendor token; the code
    is single-use and scoped to that store.
 

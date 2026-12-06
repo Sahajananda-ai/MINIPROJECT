@@ -82,6 +82,12 @@ class Order(Base):
     razorpay_order_id = Column(String, index=True, nullable=True)
     razorpay_payment_id = Column(String, unique=True, index=True, nullable=True)
 
+    # Refunds. `refund_id` is Razorpay's rfnd_… only when the money really went
+    # back; a demo order records the amount with no gateway id.
+    refund_id = Column(String, index=True, nullable=True)
+    refund_amount = Column(Float, nullable=True)
+    refunded_at = Column(DateTime(timezone=True), nullable=True)
+
     reserved_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     collected_at = Column(DateTime(timezone=True), nullable=True)
     # Set when the customer cancels a not-yet-collected box (full refund).

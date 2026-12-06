@@ -11,7 +11,8 @@ from .. import models, schemas
 from ..database import get_db
 from ..dependencies import require_student, require_vendor
 from ..redis_client import redis_client
-from ..services import geofence, notifications, decay_pricing
+from ..services import geofence, notifications, decay_pricing, refunds
+from ..services.razorpay_gateway import GatewayError
 from ..core.config import settings
 
 router = APIRouter(
@@ -674,7 +675,22 @@ def cancel_order(
         )
 
     now = datetime.now(timezone.utc)
-    refund = order.paid_price or 0.0
+
+    # Send the money back before promising anything. If the gateway cannot be
+    # reached the order stays live and collectable, because telling a customer
+    # "refunded" while their money is still with us is worse than asking them
+    # to press cancel again.
+    try:
+        refund = refunds.refund_order(db, order, reason="customer_cancelled")
+    except GatewayError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "We couldn't reach the payment provider, so the refund was not sent "
+                f"and this box is still yours. Please try cancelling again in a moment. ({exc.message})"
+            ),
+        )
 
     deal = (
         db.query(models.Deal)
@@ -699,10 +715,23 @@ def cancel_order(
     # Release any 5-minute hold still parked on this box.
     locks_for_deal(order.deal_id).zrem(locks_key(order.deal_id), str(user["id"]))
 
-    return _payload(
-        f"Cancelled. ₹{refund:.0f} is on its way back to your original payment method.",
-        refund,
-    )
+    if refund.mode != "gateway":
+        message = "Cancelled. This was a demo order, so no money was ever charged."
+    elif refund.already_refunded:
+        message = (
+            f"Cancelled. The ₹{refund.amount:.0f} for this box had already been refunded "
+            "to your original payment method."
+        )
+    else:
+        message = (
+            f"Cancelled. ₹{refund.amount:.0f} has been refunded to your original payment method"
+            + (f" (ref {refund.refund_id})." if refund.refund_id else ".")
+        )
+
+    payload = _payload(message, refund.amount)
+    payload["refund_id"] = refund.refund_id
+    payload["refund_mode"] = refund.mode
+    return payload
 
 
 @router.post("/orders/verify-pickup", response_model=schemas.VerifyPickupResponse)
@@ -827,6 +856,11 @@ def _serialize_student_order(o: models.Order) -> dict:
         "is_collected": o.status == "COLLECTED",
         "reserved_at": _iso(o.reserved_at),
         "closing_time": _iso(deal.closing_time) if deal else None,
+        # Only present once money really moved back, so the app can say
+        # "₹x refunded" instead of guessing.
+        "refund_id": o.refund_id,
+        "refund_amount": o.refund_amount,
+        "refunded_at": _iso(o.refunded_at),
     }
 
 
