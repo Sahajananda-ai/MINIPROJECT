@@ -279,47 +279,53 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                 child: Column(
                   children: [
+
                     // How It Works / Active Rescue Stepper
                     _buildHowItWorksOrActiveTracker(),
 
                     const SizedBox(height: 12),
 
-                    // Search Field
-                    TextField(
-                      controller: _searchController,
-                      onChanged: (val) {
-                        setState(() {
-                          _searchQuery = val;
-                        });
-                      },
-                      decoration: InputDecoration(
-                        hintText: "Search bakeries, cafes, meal boxes...",
-                        hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                        prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF006C5B)),
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear_rounded, size: 18),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  setState(() {
-                                    _searchQuery = '';
-                                  });
-                                },
-                              )
-                            : null,
-                        filled: true,
-                        fillColor: Colors.white,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide(color: Colors.grey[200]!),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide(color: Colors.grey[200]!),
-                        ),
-                      ),
-                    ),
+                    // Business model note
+                    _buildBusinessModelNote(),
+
+                    const SizedBox(height: 12),
+
+                  // Search Field
+    TextField(
+      controller: _searchController,
+      onChanged: (val) {
+        setState(() {
+          _searchQuery = val;
+        });
+      },
+      decoration: InputDecoration(
+        hintText: "Search bakeries, cafes, meal boxes...",
+        hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
+        prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF006C5B)),
+        suffixIcon: _searchQuery.isNotEmpty
+            ? IconButton(
+                icon: const Icon(Icons.clear_rounded, size: 18),
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() {
+                    _searchQuery = '';
+                  });
+                },
+              )
+            : null,
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: Colors.grey[200]!),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: Colors.grey[200]!),
+        ),
+      ),
+    ),
                   ],
                 ),
               ),
@@ -942,6 +948,64 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     // before and pushed the first real box below the fold.
     return const SizedBox.shrink();
   }
+
+  Widget _buildBusinessModelNote() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: SaveBiteTheme.borderInput),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: SaveBiteTheme.warmAmber.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Icons.percent_rounded,
+              color: SaveBiteTheme.warmAmber,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "SaveBite platform share",
+                  style: GoogleFonts.inter(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                    color: SaveBiteTheme.charcoal,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  "5% of every collected mystery box goes to the SaveBite platform. The remaining 95% is split between the vendor and food-safety initiatives. No booking fee is added at checkout — the student pays only the listed surplus price.",
+                  style: GoogleFonts.inter(
+                    fontSize: 10.5,
+                    color: SaveBiteTheme.textMuted,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
 
   Widget _buildTrackerStep(String label, bool isDone) {
     return Expanded(

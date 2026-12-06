@@ -178,7 +178,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return "Razorpay handles the payment and we check its signature on our server before the box leaves the shelf. If the box cannot be issued, the same payment is refunded automatically.";
     }
     if (_gatewayConfigured == false) {
-      return "This server has no Razorpay keys, so the order is simulated and no money is charged. Add test keys to backend/.env for a real checkout.";
+      return "SaveBite platform share: 5% of every collected box goes to SaveBite. The remaining 95% funds the vendor payout. This server has no Razorpay keys, so the order is simulated and no money is charged. Add test keys to backend/.env for a real checkout.";
     }
     return "Asking the server which payment methods are available.";
   }

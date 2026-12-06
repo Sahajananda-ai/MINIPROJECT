@@ -35,6 +35,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
   List<Map<String, dynamic>> _vendorOrders = [];
   bool _ordersLoading = false;
 
+  // Revenue summary from /revenue/me: gross, commission, payout, tier.
+  Map<String, dynamic>? _revenue;
+  bool _revenueLoading = false;
+
   // This shop's own listings from /deals/mine, so a published box stays
   // manageable (pause / resume) instead of being create-only.
   List<Map<String, dynamic>> _myDeals = [];
@@ -523,6 +527,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
                           Navigator.pop(ctx); // Close dialog
 
                           if (mounted) {
+                            // The commission is booked server-side at this
+                            // moment, so refresh both the order list and money.
+                            _loadVendorOrders();
+                            _loadRevenue();
                             _showVerifiedSuccessDialog(orderData, input);
                           }
                         } else {
@@ -628,6 +636,18 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
     super.initState();
     _loadVendorOrders();
     _loadMyDeals();
+    _loadRevenue();
+  }
+
+  /// Loads the money view: what SaveBite keeps, what the shop is paid.
+  Future<void> _loadRevenue() async {
+    setState(() => _revenueLoading = true);
+    final revenue = await ApiService.getMyRevenue();
+    if (!mounted) return;
+    setState(() {
+      _revenue = revenue;
+      _revenueLoading = false;
+    });
   }
 
   /// Loads this store's listings (including paused and expired ones).
@@ -761,6 +781,10 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
             const SizedBox(height: 16),
 
             _buildLiveOrdersCard(),
+
+            const SizedBox(height: 16),
+
+            _buildRevenueCard(),
 
             const SizedBox(height: 16),
 
@@ -1385,6 +1409,128 @@ class _VendorDashboardScreenState extends State<VendorDashboardScreen> {
     return Container(
       color: const Color(0xFFE0F2F1),
       child: const Icon(Icons.lunch_dining_rounded, color: Color(0xFF006C5B), size: 20),
+    );
+  }
+
+  /// The money view. SaveBite books a commission when a box is actually
+  /// collected, so this card answers the only question a partner asks:
+  /// what did I earn, what did the platform keep, and when am I paid?
+  Widget _buildRevenueCard() {
+    final lifetime = (_revenue?['lifetime'] as Map?)?.cast<String, dynamic>();
+    final month = (_revenue?['this_month'] as Map?)?.cast<String, dynamic>();
+    final commission = (_revenue?['commission'] as Map?)?.cast<String, dynamic>();
+    final boxes = (lifetime?['boxes_saved'] as num?)?.toInt() ?? 0;
+    final payout = (month?['vendor_payout'] as num?)?.toDouble() ?? 0;
+    final pending = (_revenue?['pending_payout'] as num?)?.toDouble() ?? 0;
+    final platformShare = (month?['platform_share'] as num?)?.toDouble() ?? 0;
+    final rate = (commission?['rate_percent'] as num?)?.toDouble() ?? 20;
+
+    Widget row(String label, String value, {Color? colour, bool bold = false}) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+            ),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: bold ? FontWeight.bold : FontWeight.w600,
+                color: colour ?? const Color(0xFF2B1D15),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey[200]!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.account_balance_wallet_rounded,
+                  color: Color(0xFF006C5B), size: 22),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Earnings & payout',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              ),
+              IconButton(
+                tooltip: 'Refresh earnings',
+                onPressed: _revenueLoading ? null : _loadRevenue,
+                icon: _revenueLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Color(0xFF006C5B)))
+                    : const Icon(Icons.refresh_rounded,
+                        color: Color(0xFF006C5B), size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '₹${payout.toStringAsFixed(0)}',
+                style: const TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF006C5B),
+                    height: 1),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('paid out this month',
+                    style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE0F2F1),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '${commission?['tier'] ?? 'New Partner'} · ${rate.toStringAsFixed(0)}% commission',
+              style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF005A4B)),
+            ),
+          ),
+          const Divider(height: 22),
+          row('Boxes rescued', '$boxes'),
+          row('Gross this month', '₹${((month?['gmv'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)}'),
+          row('Platform share ($rate%)', '− ₹${platformShare.toStringAsFixed(0)}'),
+          row('Vendor payout', '₹${(payout).toStringAsFixed(0)}'),
+          row('Platform share this month', '₹${platformShare.toStringAsFixed(0)}'),
+          row('Pending settlement', '₹${pending.toStringAsFixed(0)}', bold: true),
+          const SizedBox(height: 10),
+          Text(
+            'Commission is booked only when a customer collects a box. Cancelled '
+            'or uncollected orders are refunded in full and earn nothing. '
+            '${_revenue?['payout_cycle'] ?? 'Weekly payout'} to your registered account.',
+            style: TextStyle(fontSize: 11, color: Colors.grey[600], height: 1.35),
+          ),
+        ],
+      ),
     );
   }
 
