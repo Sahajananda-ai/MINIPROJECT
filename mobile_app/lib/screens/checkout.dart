@@ -452,11 +452,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         (widget.deal['start_price'] as num?)?.toDouble() ??
         180.0;
     final origValue = (widget.deal['original_value'] as num?)?.toDouble() ?? 420.0;
-    final savings = (origValue - reservedPrice).clamp(0.0, 9999.0);
-    final discountPct = origValue > 0 ? ((savings / origValue) * 100).round() : 50;
+    final discountPct =
+        origValue > 0 ? (((origValue - reservedPrice) / origValue) * 100).round().clamp(0, 100) : 50;
 
-    // Progress percentage for 5 minute countdown
-    final double progress = (_timeLeft / _initialTotalTime).clamp(0.0, 1.0);
     final isUrgent = _timeLeft < 60;
 
     return Scaffold(
@@ -475,77 +473,38 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-          // Where am I in the rescue journey — always visible above the fold.
-          const FlowStepper(
-            steps: ['Reserve', 'Pay', 'Collect'],
-            currentStep: 1,
-          ),
-
-          const SizedBox(height: 16),
-
-            // Ephemeral Lock Countdown Banner — spoken in customer language;
-            // backing-store details stay out of the UI copy.
+            // One quiet line instead of a banner: how long the box is yours.
             Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                color: isUrgent ? const Color(0xFFFFEBEE) : const Color(0xFFE0F2F1),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isUrgent ? Colors.red.shade300 : const Color(0xFF006C5B).withValues(alpha: 0.3),
-                ),
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
               ),
-              child: Column(
+              child: Row(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.lock_clock_rounded,
-                            color: isUrgent ? Colors.red : const Color(0xFF006C5B),
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            "Box held only for you",
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: isUrgent ? Colors.red.shade900 : const Color(0xFF006C5B),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        _formatTime(_timeLeft),
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.5,
-                          color: isUrgent ? Colors.red : const Color(0xFF006C5B),
-                        ),
-                      ),
-                    ],
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 16,
+                    color: isUrgent ? const Color(0xFFC62828) : const Color(0xFF006C5B),
                   ),
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 6,
-                      backgroundColor: Colors.grey[300],
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        isUrgent ? Colors.red : const Color(0xFF006C5B),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      "Held for you",
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey[800],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 6),
                   Text(
-                    "Your price is locked until the timer ends. Finish payment to guarantee today's remaining boxes.",
-                    style: TextStyle(fontSize: 11, color: Colors.grey[700]),
-                    textAlign: TextAlign.center,
+                    _formatTime(_timeLeft),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: isUrgent ? const Color(0xFFC62828) : const Color(0xFF006C5B),
+                    ),
                   ),
                 ],
               ),
@@ -615,55 +574,45 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Bill Breakdown
+                  // Price: one number that matters, one that shows the saving.
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text("Original Value", style: TextStyle(color: Colors.grey, fontSize: 13)),
-                      Text(
-                        "₹$origValue",
-                        style: const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        "Surplus Decay Discount ($discountPct% OFF)",
-                        style: const TextStyle(color: Colors.green, fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                      Text(
-                        "-₹${savings.toStringAsFixed(0)}",
-                        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  const Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text("Green Packaging Fee", style: TextStyle(color: Colors.grey, fontSize: 13)),
-                      Text("FREE", style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Divider(),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        "Total Amount",
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        "₹$reservedPrice",
+                        "₹${reservedPrice.toStringAsFixed(0)}",
                         style: const TextStyle(
-                          fontSize: 24,
+                          fontSize: 26,
                           fontWeight: FontWeight.w800,
                           color: Color(0xFF006C5B),
+                          height: 1,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          "₹${origValue.toStringAsFixed(0)}",
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey,
+                            decoration: TextDecoration.lineThrough,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE8F5E9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          "$discountPct% off",
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF2E7D32),
+                          ),
                         ),
                       ),
                     ],
