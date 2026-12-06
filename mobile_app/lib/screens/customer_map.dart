@@ -22,9 +22,21 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
   final LocationService _locationService = LocationService();
   final OrderManager _orderManager = OrderManager();
 
-  // Default fallback coordinates (Central Hub)
-  LatLng _currentLocation = const LatLng(28.6139, 77.2090);
-  bool _hasRealLocation = false;
+  // The radar is only ever centred on a real GPS fix or on the shops that
+  // actually have live boxes. It used to open on a hard-coded New Delhi
+  // coordinate whenever the browser denied location, which made the map look
+  // like it was showing somebody else's city.
+  static const LatLng _indiaView = LatLng(21.0, 79.0);
+  LatLng? _realLocation;
+  LatLng _mapCentre = _indiaView;
+  String? _locationProblem;
+  bool _locating = false;
+  int? _feedRadiusMeters;
+  // True when the nearest live shop is more than 50 km away. Framing the map
+  // around both then zooms out to half the country, so the shops get the map.
+  bool _farFromShops = false;
+
+  bool get _hasRealLocation => _realLocation != null;
 
   List<dynamic> _deals = [];
   bool _isLoading = true;
@@ -56,13 +68,15 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
   }
 
   Future<void> _fetchWalkingDirections(LatLng destination) async {
+    final start = _realLocation;
+    if (start == null) return;
     setState(() {
       _isLoadingRoute = true;
     });
     try {
       final routeData = await ApiService.fetchWalkingRoute(
-        startLng: _currentLocation.longitude,
-        startLat: _currentLocation.latitude,
+        startLng: start.longitude,
+        startLat: start.latitude,
         endLng: destination.longitude,
         endLat: destination.latitude,
       );
@@ -89,22 +103,22 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
       // OSRM failed — generate a realistic-looking curved walking path
       // instead of a boring straight line between two points
       const Distance dist = Distance();
-      final meters = dist.as(LengthUnit.Meter, _currentLocation, destination).round();
+      final meters = dist.as(LengthUnit.Meter, start, destination).round();
       
       // Create intermediate waypoints to simulate a real walking route
-      final latDiff = destination.latitude - _currentLocation.latitude;
-      final lngDiff = destination.longitude - _currentLocation.longitude;
+      final latDiff = destination.latitude - start.latitude;
+      final lngDiff = destination.longitude - start.longitude;
       
       // Generate 8 waypoints with slight perpendicular offsets to look like real streets
-      final List<LatLng> simulatedRoute = [_currentLocation];
+      final List<LatLng> simulatedRoute = [start];
       const int segments = 8;
       for (int i = 1; i < segments; i++) {
         final t = i / segments;
         // Add slight perpendicular jitter to simulate walking around blocks
         final jitter = (i % 2 == 0 ? 1 : -1) * 0.0004 * (1 - (2 * t - 1).abs());
         simulatedRoute.add(LatLng(
-          _currentLocation.latitude + latDiff * t + jitter,
-          _currentLocation.longitude + lngDiff * t - jitter * 0.7,
+          start.latitude + latDiff * t + jitter,
+          start.longitude + lngDiff * t - jitter * 0.7,
         ));
       }
       simulatedRoute.add(destination);
@@ -121,41 +135,83 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
   }
 
   Future<void> _initLocationAndDeals() async {
-    // 1. Fetch user's real GPS coordinates with fallback
-    try {
-      final position = await _locationService.determinePosition();
-      if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(position.latitude, position.longitude);
-          _hasRealLocation = true;
-        });
-        _mapController.move(_currentLocation, 14.2);
-        // Sync customer location with PostGIS backend for geofencing
-        final customerId = SessionService().id;
-        if (customerId != null) {
-          ApiService.updateCustomerLocation(
-            customerId: customerId,
-            latitude: position.latitude,
-            longitude: position.longitude,
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint("Using default location: $e");
-    }
-
-    // 2. Fetch live deals
+    await _locate();
     await _fetchDeals();
 
-    // 3. If there is an active uncollected order, automatically plot street route
+    // If there is an active uncollected order, plot the street route to it.
     if (_orderManager.activeOrders.isNotEmpty && mounted) {
       final active = _orderManager.activeOrders.first;
-      final shop = _getOrderLatLng(active, 0);
-      setState(() {
-        _selectedPickupOrder = active;
-      });
-      _fetchWalkingDirections(shop);
+      final shop = _orderPoint(active);
+      if (shop != null) {
+        setState(() {
+          _selectedPickupOrder = active;
+        });
+        _fetchWalkingDirections(shop);
+      }
     }
+  }
+
+  /// Resolves the customer's real GPS fix once. A failure is not silent: the
+  /// reason is kept so the map can say “location is off” instead of pretending
+  /// to be somewhere else.
+  Future<void> _locate() async {
+    if (!mounted) return;
+    setState(() => _locating = true);
+    try {
+      final position = await _locationService
+          .determinePosition()
+          .timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      final fix = LatLng(position.latitude, position.longitude);
+      setState(() {
+        _realLocation = fix;
+        _mapCentre = fix;
+        _locationProblem = null;
+        _locating = false;
+      });
+      _mapController.move(fix, 14.5);
+      // Sync the customer location with PostGIS for geofenced notifications.
+      final customerId = SessionService().id;
+      if (customerId != null) {
+        ApiService.updateCustomerLocation(
+          customerId: customerId,
+          latitude: position.latitude,
+          longitude: position.longitude,
+        );
+      }
+    } catch (e) {
+      debugPrint("Location unavailable: $e");
+      if (!mounted) return;
+      setState(() {
+        _locating = false;
+        _locationProblem = _whyNoLocation(e);
+      });
+    }
+  }
+
+  static String _whyNoLocation(Object error) {
+    final text = error.toString().toLowerCase();
+    if (text.contains('disabled')) return 'Location services are off on this device.';
+    if (text.contains('forever')) return 'Location permission is blocked for this site.';
+    if (text.contains('denied')) return 'Location permission was denied.';
+    return 'No GPS fix right now.';
+  }
+
+  /// Retry button in the banner: ask again, then refresh the feed around the
+  /// new fix (the first load was centred on the shops).
+  Future<void> _retryLocation() async {
+    await _locate();
+    await _fetchDeals();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _hasRealLocation
+              ? 'Location on — showing boxes around you.'
+              : 'Still no location: ${_locationProblem ?? 'unknown reason'}.',
+        ),
+      ),
+    );
   }
 
   Future<void> _fetchDeals() async {
@@ -164,14 +220,41 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
     });
 
     try {
-      final deals = await ApiService.getActiveDeals();
-      if (mounted) {
-        setState(() {
-          _deals = deals;
-          _isLoading = false;
-        });
+      final here = _realLocation;
+      late List<dynamic> deals;
+      if (here == null) {
+        // No fix: show every live box and frame the map on the shops, so the
+        // radar is useful without ever inventing a location for the customer.
+        _feedRadiusMeters = null;
+        deals = await ApiService.getActiveDeals();
+      } else {
+        deals = await ApiService.getActiveDeals(
+          lat: here.latitude,
+          lng: here.longitude,
+          radiusMeters: 2000,
+        );
+        _feedRadiusMeters = 2000;
+        if (deals.isEmpty) {
+          deals = await ApiService.getActiveDeals(
+            lat: here.latitude,
+            lng: here.longitude,
+            radiusMeters: 10000,
+          );
+          _feedRadiusMeters = deals.isEmpty ? null : 10000;
+        }
+        if (deals.isEmpty) {
+          deals = await ApiService.getActiveDeals();
+        }
       }
+      if (!mounted) return;
+      setState(() {
+        _deals = deals;
+        _isLoading = false;
+        _farFromShops = _nearestShopMetres(deals) > 50000;
+      });
+      _frameMap();
     } catch (e) {
+      debugPrint('Deal fetch failed: $e');
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -180,53 +263,83 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
     }
   }
 
-  /// Calculates or normalizes the shop's LatLng so that demo shops registered
-  /// with default coordinates are always placed right in the customer's radius.
-  LatLng _getShopLatLng(dynamic vendor, int index) {
-    final double rawLat = (vendor?['latitude'] as num?)?.toDouble() ?? 28.6139;
-    final double rawLng = (vendor?['longitude'] as num?)?.toDouble() ?? 77.2090;
-
+  double _nearestShopMetres(List<dynamic> deals) {
+    final here = _realLocation;
+    if (here == null) return 0;
     const Distance distance = Distance();
-    final double distKm = distance.as(LengthUnit.Kilometer, _currentLocation, LatLng(rawLat, rawLng));
-
-    // If the vendor is already near the customer (< 10km), use their true coordinates
-    if (distKm <= 10.0) {
-      return LatLng(rawLat, rawLng);
+    var nearest = double.infinity;
+    for (final deal in deals) {
+      final point = _vendorPoint(deal['vendor'] ?? {});
+      if (point == null) continue;
+      final metres = distance.as(LengthUnit.Meter, here, point);
+      if (metres < nearest) nearest = metres;
     }
-
-    // Otherwise, anchor the shop realistically within 250m - 700m of the customer's current location!
-    final List<List<double>> offsets = [
-      [0.0032, 0.0035],   // ~420m Northeast
-      [-0.0028, 0.0039],  // ~380m Southeast
-      [0.0041, -0.0030],  // ~490m Northwest
-      [-0.0035, -0.0034], // ~450m Southwest
-      [0.0019, 0.0052],   // ~550m East
-    ];
-    final offset = offsets[index % offsets.length];
-    return LatLng(_currentLocation.latitude + offset[0], _currentLocation.longitude + offset[1]);
+    return nearest.isFinite ? nearest : 0;
   }
 
-  LatLng _getOrderLatLng(MysteryBoxOrder order, int index) {
-    const Distance distance = Distance();
-    final double distKm = distance.as(LengthUnit.Kilometer, _currentLocation, LatLng(order.latitude, order.longitude));
+  /// The shop's true pinned coordinates. Missing coordinates mean the shop is
+  /// skipped rather than drawn at a made-up spot near the customer.
+  LatLng? _vendorPoint(dynamic vendor) {
+    final lat = (vendor?['latitude'] as num?)?.toDouble();
+    final lng = (vendor?['longitude'] as num?)?.toDouble();
+    if (lat == null || lng == null || lat == 0 || lng == 0) return null;
+    return LatLng(lat, lng);
+  }
 
-    if (distKm <= 10.0) {
-      return LatLng(order.latitude, order.longitude);
+  LatLng? _orderPoint(MysteryBoxOrder order) {
+    if (order.latitude == 0 && order.longitude == 0) return null;
+    return LatLng(order.latitude, order.longitude);
+  }
+
+  /// Frames the map on whatever is real: the customer, the shops, the pickups.
+  void _frameMap() {
+    final points = <LatLng>[
+      if (_realLocation != null && !_farFromShops) _realLocation!,
+      ..._deals
+          .map((deal) => _vendorPoint(deal['vendor'] ?? {}))
+          .whereType<LatLng>(),
+      ..._orderManager.activeOrders
+          .map(_orderPoint)
+          .whereType<LatLng>(),
+    ];
+    if (points.isEmpty) return;
+    if (points.length == 1) {
+      _mapCentre = points.first;
+      _mapController.move(points.first, 15);
+      return;
     }
-
-    // Place active pickup shop ~350m from customer
-    return LatLng(_currentLocation.latitude + 0.0028, _currentLocation.longitude + 0.0031);
+    _mapCentre = points.first;
+    _mapController.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds.fromPoints(points),
+        padding: const EdgeInsets.all(72),
+        maxZoom: 15.5,
+      ),
+    );
   }
 
   void _recenterToUser() {
-    _mapController.move(_currentLocation, 14.5);
+    final here = _realLocation;
+    if (here == null) {
+      _retryLocation();
+      return;
+    }
+    _mapController.move(here, 15);
   }
 
-  double _calculateDistanceKm(LatLng target) {
+  /// Distance to a place, or null when there is no fix to measure from.
+  String? _distanceLabel(num? metres) {
+    if (metres == null) return null;
+    final m = metres.toDouble();
+    if (m < 950) return '${(m / 10).round() * 10} m away';
+    return '${(m / 1000).toStringAsFixed(m < 9500 ? 1 : 0)} km away';
+  }
+
+  String? _shopDistanceLabel(LatLng point, num? serverMetres) {
+    final here = _realLocation;
+    if (here == null) return _distanceLabel(serverMetres);
     const Distance distance = Distance();
-    return double.parse(
-      distance.as(LengthUnit.Kilometer, _currentLocation, target).toStringAsFixed(1),
-    );
+    return _distanceLabel(distance.as(LengthUnit.Meter, here, point));
   }
 
   IconData _getCategoryIcon(String? category) {
@@ -259,13 +372,23 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
             Row(
               children: [
                 Icon(
-                  _hasRealLocation ? Icons.my_location : Icons.location_city,
+                  _locating
+                      ? Icons.location_searching
+                      : (_hasRealLocation ? Icons.my_location : Icons.location_off_outlined),
                   size: 12,
                   color: Colors.white70,
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  _hasRealLocation ? 'GPS Live' : 'Nearby (2 km Radius)',
+                  _locating
+                      ? 'Finding you…'
+                      : _hasRealLocation
+                          ? (_feedRadiusMeters == 2000
+                              ? 'Nearby (2 km Radius)'
+                              : _feedRadiusMeters == 10000
+                                  ? 'Widened to 10 km'
+                                  : 'All live boxes')
+                          : 'Location off · partner area',
                   style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
               ],
@@ -288,8 +411,8 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
           FlutterMap(
             mapController: _mapController,
             options: MapOptions(
-              initialCenter: _currentLocation,
-              initialZoom: 14.2,
+              initialCenter: _mapCentre,
+              initialZoom: _hasRealLocation ? 14.5 : 12.5,
               onTap: (tapPosition, point) {
                 if (_selectedDeal != null || _selectedPickupOrder != null) {
                   setState(() {
@@ -311,19 +434,20 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
                 userAgentPackageName: 'com.example.mystery_box_app',
               ),
 
-              // 2km Spatial Geofence Zone Circle
-              CircleLayer(
-                circles: [
-                  CircleMarker(
-                    point: _currentLocation,
-                    radius: 2000,
-                    useRadiusInMeter: true,
-                    color: const Color(0xFF006C5B).withValues(alpha: 0.08),
-                    borderColor: const Color(0xFF006C5B).withValues(alpha: 0.4),
-                    borderStrokeWidth: 2,
-                  ),
-                ],
-              ),
+              // 2km spatial geofence ring — only meaningful with a real fix.
+              if (_realLocation != null)
+                CircleLayer(
+                  circles: [
+                    CircleMarker(
+                      point: _realLocation!,
+                      radius: 2000,
+                      useRadiusInMeter: true,
+                      color: const Color(0xFF006C5B).withValues(alpha: 0.08),
+                      borderColor: const Color(0xFF006C5B).withValues(alpha: 0.4),
+                      borderStrokeWidth: 2,
+                    ),
+                  ],
+                ),
 
               // Real street route polyline connecting customer to the destination store!
               if (_walkingRoutePoints.isNotEmpty)
@@ -347,9 +471,10 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
               // Markers Layer: Customer Beacon + Vendor Deal Markers + Active Purchased Orders
               MarkerLayer(
                 markers: [
-                  // 1. Customer Current Location Beacon
-                  Marker(
-                    point: _currentLocation,
+                  // 1. Customer beacon — only where the customer really is.
+                  if (_realLocation != null)
+                    Marker(
+                    point: _realLocation!,
                     width: 70,
                     height: 70,
                     child: Column(
@@ -377,9 +502,9 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
                   ),
 
                   // 2. Active Purchased Order Pickup Pins (Highest Priority)
-                  ...activeOrders.asMap().entries.map((entry) {
+                  ...activeOrders.asMap().entries.where((entry) => _orderPoint(entry.value) != null).map((entry) {
                     final order = entry.value;
-                    final shopPoint = _getOrderLatLng(order, entry.key);
+                    final shopPoint = _orderPoint(order)!;
                     final isSelected = _selectedPickupOrder?.dealId == order.dealId;
 
                     return Marker(
@@ -436,11 +561,10 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
                   }),
 
                   // 3. Active Listed Mystery Box Vendor Pins
-                  ..._deals.asMap().entries.map((entry) {
-                    final int idx = entry.key;
+                  ..._deals.asMap().entries.where((entry) => _vendorPoint(entry.value['vendor'] ?? {}) != null).map((entry) {
                     final deal = entry.value;
                     final vendor = deal['vendor'] ?? {};
-                    final shopPoint = _getShopLatLng(vendor, idx);
+                    final shopPoint = _vendorPoint(vendor)!;
                     final String category = vendor['shop_category'] ?? 'Food';
                     final price = livePriceOf(deal, fallback: 180).toStringAsFixed(0);
                     final isSelected = _selectedDeal != null && _selectedDeal['id'] == deal['id'];
@@ -506,17 +630,74 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
             ],
           ),
 
+          // Location banner: says plainly when distances are not measured from
+          // where the customer is standing, and offers a retry.
+          if (_locationProblem != null || _farFromShops)
+            Positioned(
+              top: 12,
+              left: 16,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7E8),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFF3D9A4)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.location_off_outlined, size: 18, color: Color(0xFF8A5A00)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _farFromShops && _locationProblem == null
+                                ? 'Partner shops are far away'
+                                : 'Your location is off',
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF5C3B00)),
+                          ),
+                          Text(
+                            _farFromShops && _locationProblem == null
+                                ? 'The nearest live box is over 50 km from you. Showing the shops that have stock instead.'
+                                : '${_locationProblem!} Showing partner shops on the map, not distances from you.',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF8A5A00), height: 1.3),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_locationProblem != null)
+                      TextButton(
+                        onPressed: _locating ? null : _retryLocation,
+                        child: Text(
+                          _locating ? 'Asking…' : 'Turn on',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
           // Top Active Order Notification Banner
           if (activeOrders.isNotEmpty)
             Positioned(
-              top: 12,
+              top: (_locationProblem != null || _farFromShops) ? 100 : 12,
               left: 16,
               right: 16,
               child: GestureDetector(
                 onTap: () {
                   final order = activeOrders.first;
-                  final shopPoint = _getOrderLatLng(order, 0);
-                  _mapController.move(shopPoint, 15.5);
+                  final shopPoint = _orderPoint(order);
+                  if (shopPoint != null) _mapController.move(shopPoint, 15.5);
                   setState(() {
                     _selectedPickupOrder = order;
                     _selectedDeal = null;
@@ -658,8 +839,9 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
 
   Widget _buildDealPreviewCard(dynamic deal) {
     final vendor = deal['vendor'] ?? {};
-    final shopPoint = _getShopLatLng(vendor, 0);
-    final distance = _calculateDistanceKm(shopPoint);
+    final shopPoint = _vendorPoint(vendor);
+    final distanceLabel =
+        shopPoint == null ? null : _shopDistanceLabel(shopPoint, deal['distance_m'] as num?);
     final originalPrice = ((deal['original_value'] as num?)?.toDouble() ?? 400).toStringAsFixed(0);
     final currentPrice = livePriceOf(deal, fallback: 180).toStringAsFixed(0);
 
@@ -708,7 +890,7 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
                         Text(
                           _walkingDistanceMeters != null
                               ? "$_walkingDistanceMeters m • ${_walkingDurationMinutes ?? 4} min walk"
-                              : "$distance km away",
+                              : (distanceLabel ?? 'Turn on location for distance'),
                           style: const TextStyle(color: Color(0xFF006C5B), fontWeight: FontWeight.bold, fontSize: 12),
                         ),
                       ],
@@ -789,8 +971,8 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
   }
 
   Widget _buildPickupOrderCard(MysteryBoxOrder order) {
-    final shopPoint = _getOrderLatLng(order, 0);
-    final distance = _calculateDistanceKm(shopPoint);
+    final shopPoint = _orderPoint(order);
+    final distanceLabel = shopPoint == null ? null : _shopDistanceLabel(shopPoint, null);
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -838,7 +1020,9 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
                           Text(
                             _walkingDistanceMeters != null
                                 ? "$_walkingDistanceMeters m • ${_walkingDurationMinutes ?? 4} min walk via street"
-                                : "Pickup Point • $distance km away",
+                                : (distanceLabel != null
+                                    ? 'Pickup point • $distanceLabel'
+                                    : 'Pickup point pinned on map'),
                             style: const TextStyle(color: Color(0xFF006C5B), fontWeight: FontWeight.bold, fontSize: 12),
                           ),
                         ],
@@ -862,19 +1046,21 @@ class _CustomerMapScreenState extends State<CustomerMapScreen> {
               ),
             ],
           ),
-          AddressLine(
-            latitude: shopPoint.latitude,
-            longitude: shopPoint.longitude,
-            maxLines: 2,
-          ),
-          const SizedBox(height: 8),
-          WeatherNudge(
-            latitude: shopPoint.latitude,
-            longitude: shopPoint.longitude,
-            closingText:
-                "${order.closingTime.hour}:${order.closingTime.minute.toString().padLeft(2, '0')}",
-          ),
-          const SizedBox(height: 12),
+          if (shopPoint != null) ...[
+            AddressLine(
+              latitude: shopPoint.latitude,
+              longitude: shopPoint.longitude,
+              maxLines: 2,
+            ),
+            const SizedBox(height: 8),
+            WeatherNudge(
+              latitude: shopPoint.latitude,
+              longitude: shopPoint.longitude,
+              closingText:
+                  "${order.closingTime.hour}:${order.closingTime.minute.toString().padLeft(2, '0')}",
+            ),
+            const SizedBox(height: 12),
+          ],
           _DirectionsButton(
             hasSteps: _routeSteps.isNotEmpty,
             isSimulated: _routeIsSimulated,

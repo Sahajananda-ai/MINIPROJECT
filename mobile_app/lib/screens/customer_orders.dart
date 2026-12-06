@@ -52,50 +52,119 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
   /// let anyone clear stock without the vendor. This shows the pass instead and
   /// re-syncs with the server, so the status flips once the vendor verifies.
   void _showPickupPass(MysteryBoxOrder order) async {
-    await showDialog(
+    final closing = order.closingTime;
+    final closingLabel =
+        '${closing.hour}:${closing.minute.toString().padLeft(2, '0')}';
+
+    await showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text(
-          "Your Pickup Code",
-          style: GoogleFonts.playfairDisplay(fontWeight: FontWeight.bold),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 26),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: _cream,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: _tealPrimary.withValues(alpha: 0.4), width: 1.5),
-              ),
-              child: Text(
-                order.pickupCode,
-                style: GoogleFonts.jetBrainsMono(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 8,
-                  color: _tealPrimary,
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(4),
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              "The shopkeeper enters this code to confirm your handover. "
-              "Your order flips to Rescued once they do.",
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(fontSize: 13, color: Colors.black54, height: 1.4),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text("Done"),
+              const SizedBox(height: 18),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          order.vendorName,
+                          style: GoogleFonts.playfairDisplay(
+                            fontSize: 21,
+                            fontWeight: FontWeight.bold,
+                            color: _charcoal,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Pickup before $closingLabel · ${order.shopCategory}',
+                          style: GoogleFonts.inter(
+                            fontSize: 12.5,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Show this to the staff at the counter',
+                style: GoogleFonts.inter(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: _charcoal,
+                ),
+              ),
+              const SizedBox(height: 10),
+              PickupCodePanel(code: order.pickupCode),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.info_outline_rounded,
+                      size: 15, color: Color(0xFF8A8A8A)),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'The shop enters this code to hand over your box. Nothing to scan.',
+                      style: GoogleFonts.inter(
+                        fontSize: 11.5,
+                        color: Colors.black54,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _tealPrimary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: Text(
+                    'Got it',
+                    style: GoogleFonts.inter(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     // Re-sync in case the vendor confirmed while the pass was on screen.
@@ -144,12 +213,17 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
     if (!mounted) return;
 
     final ok = result['success'] == true;
-    ScaffoldMessenger.of(context).showSnackBar(
+    // The server refuses to cancel when money cannot be sent back, and its
+    // message says exactly that. Show it in full rather than a generic error.
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
       SnackBar(
         backgroundColor: ok ? _tealPrimary : Colors.red.shade700,
+        duration: const Duration(seconds: 8),
         content: Text(
           (result['message'] ?? (ok ? 'Order cancelled and refunded.' : 'Could not cancel this order.')).toString(),
-          style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+          style: GoogleFonts.inter(fontWeight: FontWeight.w600, height: 1.3),
         ),
       ),
     );
@@ -605,7 +679,7 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            "Surplus Box • ${order.shopCategory}",
+                            "Mystery Box · ${order.shopCategory}",
                             style: GoogleFonts.inter(color: Colors.black54, fontSize: 13),
                           ),
                         ],

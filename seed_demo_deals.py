@@ -32,9 +32,9 @@ def post(path, payload, token=None):
 
 # name, email, category, lat, lon
 VENDORS = [
-    ("Midnight Boulangerie", "demo.bakery@savebite.in", "Bakery", 13.0356, 77.5970),
-    ("Campus Cafe Mocha", "demo.cafe@savebite.in", "Cafe", 13.0390, 77.6010),
-    ("Spice Court Tiffin House", "demo.restaurant@savebite.in", "Restaurant", 13.0330, 77.5930),
+    ("Midnight Boulangerie", "demo.bakery@savebite.in", "Bakery", 13.1362, 77.5665),
+    ("Cafe Mocha Lane", "demo.cafe@savebite.in", "Cafe", 13.1346, 77.5640),
+    ("Spice Court Tiffin House", "demo.restaurant@savebite.in", "Restaurant", 13.1370, 77.5630),
 ]
 
 DEALS = {
@@ -67,7 +67,7 @@ DEALS = {
     ],
     "Cafe": [
         {
-            "title": "🥪 Campus Cafe Panini Parcels",
+            "title": "🥪 Cafe Mocha Panini Parcels",
             "description": (
                 "Grilled vegetable paninis and pesto wraps pressed minutes before closing, "
                 "each box a warm surprise with a cookie bonus. Made fresh with garden "
