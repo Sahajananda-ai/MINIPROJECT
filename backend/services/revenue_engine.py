@@ -34,11 +34,10 @@ COMMISSION_TIERS = [
     (0, 0.20, "New Partner"),
 ]
 
-# Share of gross that is the company's platform share (carved out of the commission).
+# The Company's cut: a fixed 5% of the gross price of every collected box.
 # The vendor receives: vendor_payout = gross - platform_share.
-# The remaining commission (rate - platform_share) is the vendor's earnings from
-  this platform — in a real product this would be described as "our take" and the
-  residual would flow to the vendor through other means (delivery, support, etc.).
+# The commission tier still describes the overall marketplace take rate; the
+# platform share is the part of it that SaveBite actually keeps.
 PLATFORM_SHARE_RATE = 0.05  # 5% platform share of gross, rounded first
 
 # Rough impact constants used for reporting only (not for pricing).
@@ -145,9 +144,8 @@ def record_collection(db: Session, order: models.Order) -> Optional[models.Reven
         .scalar()
         or 0
     )
-    tier = tier_for(count_before)
-    amounts = split_amount(order.paid_price, tier[["rate", "label", "threshold"]][0] if False else tier["rate"])
-    # Use the tier rate for commission split, but platform share is always PLATFORM_SHARE_RATE
+    # The commission tier is reported alongside, but the company's cut is
+    # always the fixed platform share rate.
     amounts = split_amount(order.paid_price, PLATFORM_SHARE_RATE)
 
     entry = models.RevenueEntry(

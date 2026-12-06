@@ -1006,6 +1006,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ],
       ),
     );
+  }
 
   Widget _buildTrackerStep(String label, bool isDone) {
     return Expanded(

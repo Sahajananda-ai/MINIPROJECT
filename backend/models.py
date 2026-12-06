@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text
 from sqlalchemy.orm import relationship
 from geoalchemy2 import Geometry
 from datetime import datetime, timezone
@@ -97,3 +97,70 @@ class Order(Base):
     deal = relationship("Deal", backref="orders")
     student = relationship("Student", backref="orders")
     vendor = relationship("Vendor", backref="orders")
+
+
+class RevenueEntry(Base):
+    """The money split for one box that was actually rescued.
+
+    A row is written exactly once, when the vendor verifies the pickup. The
+    unique `order_id` makes that idempotent: a retried verification can never
+    book the commission twice. Nothing is booked for a paid-but-uncollected
+    order, because a full refund is issued in that case.
+    """
+
+    __tablename__ = "revenue_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), unique=True, index=True)
+    vendor_id = Column(Integer, ForeignKey("vendors.id"), index=True)
+    student_id = Column(Integer, ForeignKey("students.id"), index=True)
+    deal_id = Column(Integer, ForeignKey("deals.id"), index=True)
+
+    gross_amount = Column(Float, nullable=False)
+    # Company cut for the platform, fixed at PLATFORM_SHARE_RATE of gross.
+    platform_share_rate = Column(Float, nullable=False)
+    platform_share = Column(Float, nullable=False)
+    vendor_payout = Column(Float, nullable=False)
+    status = Column(String, default="BOOKED")  # BOOKED, REVERSED
+    booked_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    reversed_at = Column(DateTime(timezone=True), nullable=True)
+
+    order = relationship("Order", backref="revenue_entry")
+
+
+class AgentRun(Base):
+    """One decision made by the rescue agent, with the full tool trace.
+
+    The trace is the product: it lets a student (and an examiner) see exactly
+    which listings were inspected, what the agent predicted and why it chose
+    the box it chose.
+    """
+
+    __tablename__ = "agent_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id"), index=True)
+    goal = Column(String, nullable=False)
+    budget = Column(Float, nullable=True)
+    decision = Column(String, default="NO_MATCH")
+    deal_id = Column(Integer, ForeignKey("deals.id"), nullable=True)
+    trace = Column(Text, nullable=False, default="[]")  # JSON array of steps
+    summary = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AgentWatch(Base):
+    """A standing goal the agent can re-run without the student retyping it."""
+
+    __tablename__ = "agent_watchlist"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id"), index=True)
+    label = Column(String, nullable=False)
+    max_budget = Column(Float, nullable=True)
+    dietary = Column(String, nullable=True)
+    max_walk_minutes = Column(Integer, default=12)
+    auto_reserve = Column(Boolean, default=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    last_run_at = Column(DateTime(timezone=True), nullable=True)
