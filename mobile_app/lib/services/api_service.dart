@@ -518,6 +518,45 @@ class ApiService {
     }
   }
 
+  // ───────────────────────── SAVED SHOPS ─────────────────────────
+
+  /// The signed-in customer's saved shops, with what is live at each today.
+  static Future<Map<String, dynamic>?> getFavourites({double? lat, double? lng}) async {
+    try {
+      final params = <String, String>{};
+      if (lat != null && lng != null) {
+        params['lat'] = lat.toStringAsFixed(6);
+        params['lng'] = lng.toStringAsFixed(6);
+      }
+      final uri = params.isEmpty
+          ? Uri.parse('$baseUrl/favourites')
+          : Uri.parse('$baseUrl/favourites').replace(queryParameters: params);
+      final response = await http.get(uri, headers: _headers(json: false)).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      debugPrint("getFavourites HTTP ${response.statusCode}");
+    } catch (e) {
+      debugPrint("getFavourites error: $e");
+    }
+    return null;
+  }
+
+  /// Saves or unsaves a shop. Returns the server's end state, or null on failure.
+  static Future<Map<String, dynamic>?> toggleFavourite(int vendorId) async {
+    try {
+      final response = await http
+          .post(Uri.parse('$baseUrl/favourites/$vendorId/toggle'), headers: _headers(), body: jsonEncode({}))
+          .timeout(const Duration(seconds: 10));
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 && data is Map<String, dynamic>) return data;
+      if (data is Map) return {'detail': data['detail'] ?? 'Could not save this shop.'};
+    } catch (e) {
+      debugPrint("toggleFavourite error: $e");
+    }
+    return null;
+  }
+
   /// One shop page: vendor, live boxes, rating breakdown and pickup details.
   ///
   /// Passing [lat]/[lng] adds the walking distance from the customer, exactly

@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import asyncio
-from .routers import vendors, deals, students, auth, ai, payments
+from .routers import vendors, deals, students, auth, ai, payments, revenue, agent, favourites
 from .database import engine, SessionLocal
 from .services import decay_pricing
 from . import models
@@ -161,6 +161,9 @@ app.include_router(students.router)
 app.include_router(auth.router)
 app.include_router(payments.router)
 app.include_router(ai.router)
+app.include_router(revenue.router)
+app.include_router(agent.router)
+app.include_router(favourites.router)
 
 @app.get("/")
 def read_root():

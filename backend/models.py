@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 from geoalchemy2 import Geometry
 from datetime import datetime, timezone
@@ -126,6 +126,25 @@ class RevenueEntry(Base):
     reversed_at = Column(DateTime(timezone=True), nullable=True)
 
     order = relationship("Order", backref="revenue_entry")
+
+
+class Favourite(Base):
+    """A customer's saved shop.
+
+    The heart sits on a listing but saves the *shop*, because a surplus
+    marketplace replaces its boxes every day. The unique pair means a shop can
+    only be saved once, so a double tap cannot duplicate it.
+    """
+
+    __tablename__ = "favourites"
+    __table_args__ = (
+        UniqueConstraint("student_id", "vendor_id", name="uq_favourite_student_vendor"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id"), index=True, nullable=False)
+    vendor_id = Column(Integer, ForeignKey("vendors.id"), index=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class VendorReview(Base):

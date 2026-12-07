@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
 import '../services/deal_pricing.dart';
+import '../services/favourites_service.dart';
 import '../services/location_service.dart';
 import '../services/order_manager.dart';
 import '../theme/savebite_theme.dart';
 import '../widgets/common_ui.dart';
+import '../widgets/favourite_heart.dart';
 import 'checkout.dart';
 import 'customer_chat.dart';
 import 'customer_shell.dart';
@@ -101,6 +103,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     });
 
     await _resolveLocationOnce();
+
+    // Restore saved shops on first feed load so every heart is already filled.
+    // Distances reuse the same fix, so the saved list agrees with the cards.
+    FavouritesService().ensureLoaded(lat: _lat, lng: _lng);
 
     try {
       // Hyperlocal first: 2 km, then 10 km, then city-wide. Widening instead of
@@ -196,7 +202,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (ctx) => _DealDetailsSheet(deal: deal),
+      builder: (ctx) => _DealDetailsSheet(deal: deal, lat: _lat, lng: _lng),
     );
   }
 
@@ -694,6 +700,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ),
                       ),
 
+                    // Save this shop. Same heart component as the shop page,
+                    // so feed and shop page can never disagree.
+                    Positioned(
+                      top: 10,
+                      right: 12,
+                      child: FavouriteHeart(
+                        vendorId: (vendor['id'] as num?)?.toInt() ?? 0,
+                      ),
+                    ),
+
                     // Discount Badge
                     if (!isSoldOut)
                       Positioned(
@@ -986,7 +1002,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
 class _DealDetailsSheet extends StatefulWidget {
   final dynamic deal;
-  const _DealDetailsSheet({required this.deal});
+  final double? lat;
+  final double? lng;
+  const _DealDetailsSheet({required this.deal, this.lat, this.lng});
 
   @override
   State<_DealDetailsSheet> createState() => _DealDetailsSheetState();
@@ -1008,6 +1026,8 @@ class _DealDetailsSheetState extends State<_DealDetailsSheet> {
         builder: (_) => VendorStorefrontScreen(
           vendorId: vendorId,
           vendorName: vendor['name']?.toString(),
+          lat: widget.lat,
+          lng: widget.lng,
         ),
       ),
     );

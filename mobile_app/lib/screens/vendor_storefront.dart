@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../services/api_service.dart';
 import '../theme/savebite_theme.dart';
+import '../widgets/favourite_heart.dart';
 import 'checkout.dart';
 
 /// The shop page behind every listing.
@@ -181,6 +182,12 @@ class _VendorStorefrontScreenState extends State<VendorStorefrontScreen> {
       backgroundColor: SaveBiteTheme.tealPrimary,
       foregroundColor: Colors.white,
       leading: _circleButton(Icons.arrow_back_rounded, () => Navigator.of(context).pop()),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: FavouriteHeart(vendorId: widget.vendorId, size: 18),
+        ),
+      ],
       flexibleSpace: FlexibleSpaceBar(
         background: Stack(
           fit: StackFit.expand,

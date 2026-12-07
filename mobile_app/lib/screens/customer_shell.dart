@@ -4,6 +4,8 @@ import 'customer_home.dart';
 import 'customer_map.dart';
 import 'customer_orders.dart';
 import 'customer_profile.dart';
+import 'rescue_agent_screen.dart';
+import 'saved_shops.dart';
 import '../services/order_manager.dart';
 
 /// The main shell for the Customer experience.
@@ -35,7 +37,9 @@ class _CustomerShellState extends State<CustomerShell> {
     CustomerHomeScreen(),
     CustomerMapScreen(),
     CustomerOrdersScreen(),
+    SavedShopsScreen(),
     CustomerProfileScreen(),
+    RescueAgentScreen(),
   ];
 
   @override
@@ -75,7 +79,7 @@ class _CustomerShellState extends State<CustomerShell> {
           ),
 
           // Active Pickup Sticky Prompt
-          if (activeOrders.isNotEmpty && currentIndex == 3)
+          if (activeOrders.isNotEmpty && currentIndex == 4)
             Positioned(
               top: MediaQuery.of(context).padding.top + 4,
               left: 16,
@@ -220,9 +224,19 @@ class _CustomerShellState extends State<CustomerShell> {
                 label: 'My Pickups',
               ),
               const BottomNavigationBarItem(
+                icon: Icon(Icons.favorite_border_rounded),
+                activeIcon: Icon(Icons.favorite_rounded),
+                label: 'Saved',
+              ),
+              const BottomNavigationBarItem(
                 icon: Icon(Icons.eco_outlined),
                 activeIcon: Icon(Icons.eco_rounded),
                 label: 'Impact',
+              ),
+              const BottomNavigationBarItem(
+                icon: Icon(Icons.smart_toy_outlined),
+                activeIcon: Icon(Icons.smart_toy_rounded),
+                label: 'Agent',
               ),
             ],
           ),
