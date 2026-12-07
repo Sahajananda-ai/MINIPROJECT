@@ -4,7 +4,6 @@ import 'customer_home.dart';
 import 'customer_map.dart';
 import 'customer_orders.dart';
 import 'customer_profile.dart';
-import 'rescue_agent_screen.dart';
 import 'saved_shops.dart';
 import '../services/order_manager.dart';
 
@@ -39,7 +38,6 @@ class _CustomerShellState extends State<CustomerShell> {
     CustomerOrdersScreen(),
     SavedShopsScreen(),
     CustomerProfileScreen(),
-    RescueAgentScreen(),
   ];
 
   @override
@@ -233,11 +231,7 @@ class _CustomerShellState extends State<CustomerShell> {
                 activeIcon: Icon(Icons.eco_rounded),
                 label: 'Impact',
               ),
-              const BottomNavigationBarItem(
-                icon: Icon(Icons.smart_toy_outlined),
-                activeIcon: Icon(Icons.smart_toy_rounded),
-                label: 'Agent',
-              ),
+
             ],
           ),
         ),

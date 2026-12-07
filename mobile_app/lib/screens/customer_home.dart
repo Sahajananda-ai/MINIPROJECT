@@ -60,6 +60,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   final OrderManager _orderManager = OrderManager();
 
+  /// Feed controls owned by the sort/filter sheet.
+  String _sortBy = 'Ending soon';
+  String _window = 'Any time';
+  double? _maxPrice;
+
+  bool get _hasFilters => _window != 'Any time' || _maxPrice != null;
+
   @override
   void initState() {
     super.initState();
@@ -166,8 +173,85 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           dietaryTag.contains(_selectedDietary.toLowerCase()) ||
           (_selectedDietary == 'Pure Veg' && (dietaryTag.contains('veg') || dietaryTag.contains('vegetarian')));
 
-      return matchesSearch && matchesCategory && matchesDietary;
+      // Collection window and price ceiling from the sort/filter sheet.
+      final closing = _closingOf(deal);
+      final now = DateTime.now();
+      final matchesWindow = switch (_window) {
+        'Today' => closing != null && closing.year == now.year && closing.month == now.month && closing.day == now.day,
+        'Tomorrow' => closing != null && closing.difference(now).inHours <= 36 && closing.day != now.day,
+        _ => true,
+      };
+      final price = livePriceOf(deal, fallback: 0);
+      final matchesPrice = _maxPrice == null || price <= _maxPrice!;
+
+      return matchesSearch && matchesCategory && matchesDietary && matchesWindow && matchesPrice;
     }).toList();
+  }
+
+  static DateTime? _closingOf(dynamic deal) {
+    final raw = deal['closing_time'];
+    if (raw == null) return null;
+    return DateTime.tryParse(raw.toString())?.toLocal();
+  }
+
+  /// The visible order of the feed, after the sort chosen in the filter sheet.
+  List<dynamic> get _sortedDeals {
+    final list = List<dynamic>.from(_filteredDeals);
+    switch (_sortBy) {
+      case 'Best saving':
+        list.sort((a, b) => discountPercentOf(b).compareTo(discountPercentOf(a)));
+      case 'Nearest':
+        list.sort((a, b) {
+          final da = (a['distance_m'] as num?)?.toDouble() ?? double.infinity;
+          final db = (b['distance_m'] as num?)?.toDouble() ?? double.infinity;
+          return da.compareTo(db);
+        });
+      case 'Top rated':
+        list.sort((a, b) {
+          final ra = ((a['vendor'] ?? {})['rating'] as num?)?.toDouble() ?? 0;
+          final rb = ((b['vendor'] ?? {})['rating'] as num?)?.toDouble() ?? 0;
+          return rb.compareTo(ra);
+        });
+      default: // Ending soon
+        list.sort((a, b) {
+          final ca = _closingOf(a) ?? DateTime(2100);
+          final cb = _closingOf(b) ?? DateTime(2100);
+          return ca.compareTo(cb);
+        });
+    }
+    return list;
+  }
+
+  /// Boxes that disappear within the next three hours.
+  List<dynamic> get _endingSoon {
+    final now = DateTime.now();
+    return _sortedDeals
+        .where((deal) {
+          final closing = _closingOf(deal);
+          return closing != null && closing.difference(now).inMinutes <= 180;
+        })
+        .take(8)
+        .toList();
+  }
+
+  /// Biggest discounts, so the first thing a customer sees is the best value.
+  List<dynamic> get _topPicks {
+    final list = List<dynamic>.from(_filteredDeals);
+    list.sort((a, b) => discountPercentOf(b).compareTo(discountPercentOf(a)));
+    return list.where((deal) => discountPercentOf(deal) >= 40).take(8).toList();
+  }
+
+  /// Listed in the last 24 hours.
+  List<dynamic> get _freshToday {
+    final now = DateTime.now();
+    return _sortedDeals
+        .where((deal) {
+          final raw = deal['created_at'];
+          final created = raw == null ? null : DateTime.tryParse(raw.toString())?.toLocal();
+          return created != null && now.difference(created).inHours < 24;
+        })
+        .take(8)
+        .toList();
   }
 
   String _getImageForCategory(String? category) {
@@ -480,14 +564,55 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 ),
               )
             else ...[
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              SliverToBoxAdapter(child: _buildSortFilterBar(filtered.length)),
+
+              // Curated rails first: what is about to disappear, what is the
+              // best value, and what was just listed — the three questions a
+              // customer actually opens the app with.
+              if (_endingSoon.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: _buildRail(
+                    title: 'Ending soon',
+                    subtitle: 'Gone in under 3 hours',
+                    icon: Icons.timer_outlined,
+                    color: const Color(0xFFD94040),
+                    deals: _endingSoon,
+                    showCountdown: true,
+                  ),
+                ),
+              ],
+              if (_topPicks.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: _buildRail(
+                    title: 'Top picks',
+                    subtitle: 'Biggest savings nearby',
+                    icon: Icons.local_fire_department_rounded,
+                    color: const Color(0xFFE8760C),
+                    deals: _topPicks,
+                  ),
+                ),
+              ],
+              if (_freshToday.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: _buildRail(
+                    title: 'Just listed',
+                    subtitle: 'New on SaveBite today',
+                    icon: Icons.auto_awesome_rounded,
+                    color: const Color(0xFF006C5B),
+                    deals: _freshToday,
+                  ),
+                ),
+              ],
+
               // Section header gives the feed a clear identity and shows how
               // many boxes are actually live right now.
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
                   child: SectionHeader(
                     icon: Icons.bolt_rounded,
-                    title: 'Live Surplus Near You',
+                    title: _sortBy == 'Ending soon' ? 'All live near you' : 'All live · $_sortBy',
                     trailing: '${filtered.length} live',
                   ),
                 ),
@@ -495,10 +620,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
-                    final deal = filtered[index];
+                    final deal = _sortedDeals[index];
                     return _buildMysteryBoxCard(context, deal);
                   },
-                  childCount: filtered.length,
+                  childCount: _sortedDeals.length,
                 ),
               ),
 
@@ -584,6 +709,372 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white70, size: 14),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// "Ending soon ▾" and "Filters" above the rails — the two controls a
+  /// customer reaches for once the feed has more than a few boxes in it.
+  Widget _buildSortFilterBar(int count) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _openFilterSheet(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFEDE8E1)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.swap_vert_rounded, size: 16, color: Color(0xFF006C5B)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _sortBy,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const Icon(Icons.expand_more_rounded, size: 16, color: Colors.black45),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _openFilterSheet(),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: _hasFilters ? const Color(0xFF006C5B) : Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: _hasFilters ? const Color(0xFF006C5B) : const Color(0xFFEDE8E1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.tune_rounded,
+                    size: 16,
+                    color: _hasFilters ? Colors.white : const Color(0xFF006C5B),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _hasFilters ? 'Filters on' : 'Filters',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: _hasFilters ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openFilterSheet() async {
+    var sort = _sortBy;
+    var window = _window;
+    double? maxPrice = _maxPrice;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFF5F0E8),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Widget chip(String label, bool selected, VoidCallback onTap) => Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 8),
+                child: ChoiceChip(
+                  label: Text(label),
+                  selected: selected,
+                  onSelected: (_) => onTap(),
+                  selectedColor: const Color(0xFF006C5B),
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? Colors.white : Colors.black87,
+                  ),
+                  backgroundColor: Colors.white,
+                ),
+              );
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.black12,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text('Sort and filter', style: SaveBiteTheme.title(size: 17)),
+                  const SizedBox(height: 16),
+                  Text('SORT BY', style: SaveBiteTheme.eyebrow(size: 10)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    children: ['Ending soon', 'Best saving', 'Nearest', 'Top rated']
+                        .map((option) => chip(option, sort == option, () {
+                          setSheetState(() => sort = option);
+                          setState(() => _sortBy = option);
+                        }))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('COLLECT', style: SaveBiteTheme.eyebrow(size: 10)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    children: ['Any time', 'Today', 'Tomorrow']
+                        .map((option) => chip(option, window == option, () {
+                          setSheetState(() => window = option);
+                          setState(() => _window = option);
+                        }))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('MAX PRICE', style: SaveBiteTheme.eyebrow(size: 10)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    children: [
+                      chip('Any', maxPrice == null, () {
+                        setSheetState(() => maxPrice = null);
+                        setState(() => _maxPrice = null);
+                      }),
+                      for (final price in [100.0, 150.0, 200.0, 300.0])
+                        chip('₹${price.toInt()}', maxPrice == price, () {
+                          setSheetState(() => maxPrice = price);
+                          setState(() => _maxPrice = price);
+                        }),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _window = 'Any time';
+                            _maxPrice = null;
+                            _sortBy = 'Ending soon';
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Reset'),
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF006C5B),
+                          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12),
+                        ),
+                        child: Text('Show $_filteredDeals.length boxes'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// One horizontal rail of compact box cards.
+  Widget _buildRail({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required List<dynamic> deals,
+    bool showCountdown = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: 15, color: color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: SaveBiteTheme.title(size: 15)),
+                    Text(subtitle, style: SaveBiteTheme.body(size: 11)),
+                  ],
+                ),
+              ),
+              Text('${deals.length}', style: SaveBiteTheme.title(size: 12, color: color)),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 196,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: deals.length,
+            itemBuilder: (context, index) => _buildRailCard(deals[index], showCountdown: showCountdown),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRailCard(dynamic deal, {bool showCountdown = false}) {
+    final vendor = deal['vendor'] ?? {};
+    final price = livePriceOf(deal, fallback: 0).toStringAsFixed(0);
+    final original = ((deal['original_value'] as num?)?.toDouble() ?? 0).toStringAsFixed(0);
+    final title = (deal['title'] ?? 'Surprise box').toString();
+    final category = (vendor['shop_category'] ?? 'Bakery').toString();
+    final discount = discountPercentOf(deal);
+    final closing = _closingOf(deal);
+
+    return GestureDetector(
+      onTap: () => _openDealDetails(deal),
+      child: Container(
+        width: 164,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFEDE8E1)),
+          boxShadow: SaveBiteTheme.cardShadow(alpha: 0.04),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+              child: Stack(
+                children: [
+                  Image.network(
+                    (deal['image_url'] ?? '').toString().isNotEmpty
+                        ? deal['image_url'].toString()
+                        : _getImageForCategory(category),
+                    width: 164,
+                    height: 104,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      width: 164,
+                      height: 104,
+                      color: const Color(0xFF006C5B).withValues(alpha: 0.1),
+                      child: const Icon(Icons.fastfood_rounded, color: Color(0xFF006C5B)),
+                    ),
+                  ),
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.deepOrange,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '-$discount%',
+                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Transform.scale(
+                      scale: 0.82,
+                      child: FavouriteHeart(vendorId: (vendor['id'] as num?)?.toInt() ?? 0),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    (vendor['name'] ?? '').toString(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: Colors.grey[600]),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        '₹$price',
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF006C5B),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '₹$original',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.grey[400],
+                          decoration: TextDecoration.lineThrough,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showCountdown && closing != null) ...[
+                    const SizedBox(height: 4),
+                    _RailCountdown(closing: closing),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1492,6 +1983,55 @@ class _AiAssistantModalState extends State<_AiAssistantModal> {
           const SizedBox(height: 24),
         ],
       ),
+    );
+  }
+}
+
+/// "Gone in 42m" — a live countdown on the ending-soon rail.
+class _RailCountdown extends StatefulWidget {
+  const _RailCountdown({required this.closing});
+
+  final DateTime closing;
+
+  @override
+  State<_RailCountdown> createState() => _RailCountdownState();
+}
+
+class _RailCountdownState extends State<_RailCountdown> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = widget.closing.difference(DateTime.now());
+    if (left.isNegative) {
+      return const Text('Closed', style: TextStyle(fontSize: 10, color: Colors.grey));
+    }
+    final label = left.inHours >= 1
+        ? 'Gone in ${left.inHours}h ${left.inMinutes % 60}m'
+        : 'Gone in ${left.inMinutes}m';
+    return Row(
+      children: [
+        const Icon(Icons.timer_outlined, size: 11, color: Color(0xFFD94040)),
+        const SizedBox(width: 3),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFD94040)),
+        ),
+      ],
     );
   }
 }
