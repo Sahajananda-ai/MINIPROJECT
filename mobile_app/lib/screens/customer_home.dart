@@ -948,7 +948,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
         ),
         SizedBox(
-          height: 196,
+          // Tall enough for the image, three text lines and the countdown — a
+          // tighter box clipped the countdown on smaller screens.
+          height: 214,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
