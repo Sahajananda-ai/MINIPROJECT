@@ -11,6 +11,7 @@ import '../widgets/common_ui.dart';
 import 'checkout.dart';
 import 'customer_chat.dart';
 import 'customer_shell.dart';
+import 'vendor_storefront.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   const CustomerHomeScreen({super.key});
@@ -994,6 +995,24 @@ class _DealDetailsSheet extends StatefulWidget {
 class _DealDetailsSheetState extends State<_DealDetailsSheet> {
   bool _isReserving = false;
 
+  /// Opens the shop page behind this box — its live boxes, rating breakdown,
+  /// pickup instructions and allergens all live there.
+  void _openStorefront() {
+    final vendor = widget.deal['vendor'] ?? {};
+    final vendorId = (vendor['id'] as num?)?.toInt() ?? 0;
+    if (vendorId <= 0) return;
+    final navigator = Navigator.of(context);
+    navigator.pop();
+    navigator.push(
+      MaterialPageRoute(
+        builder: (_) => VendorStorefrontScreen(
+          vendorId: vendorId,
+          vendorName: vendor['name']?.toString(),
+        ),
+      ),
+    );
+  }
+
   void _reserve() async {
     final int dealId = (widget.deal['id'] as num?)?.toInt() ?? 0;
     final int quantity = (widget.deal['quantity'] as num?)?.toInt() ?? 0;
@@ -1144,7 +1163,28 @@ class _DealDetailsSheetState extends State<_DealDetailsSheet> {
             ],
           ),
           const SizedBox(height: 4),
-          Text("By $vendorName • $category", style: TextStyle(color: Colors.grey[600], fontSize: 13)),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: _openStorefront,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      "By $vendorName • $category",
+                      style: TextStyle(color: Colors.grey[600], fontSize: 13),
+                    ),
+                  ),
+                  const Text(
+                    "Shop page",
+                    style: TextStyle(color: Color(0xFF006C5B), fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: Color(0xFF006C5B), size: 16),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 14),
           const Divider(),
           const SizedBox(height: 10),

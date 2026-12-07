@@ -3,12 +3,15 @@
 Run:  .venv/Scripts/python.exe seed_demo_deals.py
 """
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-BASE = "http://127.0.0.1:8000"
+# Point this at whichever port the API is running on, e.g.
+#   SAVEBITE_API=http://127.0.0.1:8010 .venv/Scripts/python.exe seed_demo_deals.py
+BASE = os.environ.get("SAVEBITE_API", "http://127.0.0.1:8000")
 PASSWORD = "Demo123!"
 
 if hasattr(sys.stdout, "reconfigure"):

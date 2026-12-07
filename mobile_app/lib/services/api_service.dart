@@ -7,7 +7,12 @@ import 'session_service.dart';
 
 class ApiService {
   // Since we are running locally, we point to the FastAPI localhost server.
+  /// Build-time override, e.g.
+  ///   flutter build web --dart-define=API_BASE=http://127.0.0.1:8010
+  static const String _apiBaseOverride = String.fromEnvironment('API_BASE');
+
   static String get baseUrl {
+    if (_apiBaseOverride.isNotEmpty) return _apiBaseOverride;
     if (kIsWeb) {
       return 'http://127.0.0.1:8000';
     }
@@ -513,6 +518,35 @@ class ApiService {
     }
   }
 
+  /// One shop page: vendor, live boxes, rating breakdown and pickup details.
+  ///
+  /// Passing [lat]/[lng] adds the walking distance from the customer, exactly
+  /// as the feed does, so the shop page agrees with the card they tapped.
+  static Future<Map<String, dynamic>?> getStorefront({
+    required int vendorId,
+    double? lat,
+    double? lng,
+  }) async {
+    try {
+      final params = <String, String>{};
+      if (lat != null && lng != null) {
+        params['lat'] = lat.toStringAsFixed(6);
+        params['lng'] = lng.toStringAsFixed(6);
+      }
+      final uri = params.isEmpty
+          ? Uri.parse('$baseUrl/vendors/$vendorId/storefront')
+          : Uri.parse('$baseUrl/vendors/$vendorId/storefront').replace(queryParameters: params);
+      final response = await http.get(uri, headers: _headers(json: false)).timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      debugPrint("getStorefront HTTP ${response.statusCode}");
+    } catch (e) {
+      debugPrint("getStorefront error: $e");
+    }
+    return null;
+  }
+
   /// Submits a 1–5 star rating for a vendor. Returns the server's response
   /// (`new_rating`, `is_suspended`) or null when the call failed.
   static Future<Map<String, dynamic>?> rateVendor({
@@ -777,5 +811,161 @@ class ApiService {
       debugPrint("AI Vision request failed: $e");
     }
     return null;
+  }
+
+  // ─────────────────── REVENUE, BUSINESS MODEL ───────────────────
+
+  /// Public price list: commission tiers, impact-fund rate and a worked example.
+  static Future<Map<String, dynamic>?> getRevenueConfig() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/revenue/config'));
+      if (response.statusCode == 200) return jsonDecode(response.body);
+    } catch (e) {
+      debugPrint("Revenue config error: $e");
+    }
+    return null;
+  }
+
+  /// Marketplace-wide economics for the transparency card.
+  static Future<Map<String, dynamic>?> getPlatformRevenue() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/revenue/platform'));
+      if (response.statusCode == 200) return jsonDecode(response.body);
+    } catch (e) {
+      debugPrint("Platform revenue error: $e");
+    }
+    return null;
+  }
+
+  /// Vendor earnings: gross, fee, payout, tier.
+  static Future<Map<String, dynamic>?> getMyRevenue() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/revenue/me'), headers: _headers(json: false));
+      if (response.statusCode == 200) return jsonDecode(response.body);
+    } catch (e) {
+      debugPrint("Vendor revenue error: $e");
+    }
+    return null;
+  }
+
+  /// The split for one of the signed-in student's orders.
+  static Future<Map<String, dynamic>?> getOrderQuote(int orderId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/revenue/orders/$orderId/quote'),
+        headers: _headers(json: false),
+      );
+      if (response.statusCode == 200) return jsonDecode(response.body);
+    } catch (e) {
+      debugPrint("Order quote error: $e");
+    }
+    return null;
+  }
+
+  // ──────────────────────── RESCUE AGENT ────────────────────────
+
+  /// Runs the tool-using rescue agent and returns its decision plus full trace.
+  static Future<Map<String, dynamic>?> runAgent({
+    required String goal,
+    double? budget,
+    String? dietary,
+    int maxWalkMinutes = 15,
+    double? latitude,
+    double? longitude,
+    bool autoReserve = false,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/agent/plan'),
+            headers: _headers(),
+            body: jsonEncode({
+              "goal": goal,
+              "budget": budget,
+              "dietary": dietary,
+              "max_walk_minutes": maxWalkMinutes,
+              "latitude": latitude,
+              "longitude": longitude,
+              "auto_reserve": autoReserve,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return {'error': _errorOf(response, fallback: 'Agent could not run')};
+    } catch (e) {
+      debugPrint("Agent error: $e");
+      return {'error': 'The agent is unreachable right now.'};
+    }
+  }
+
+  static Future<List<dynamic>> getAgentRuns() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/agent/runs'), headers: _headers(json: false));
+      if (response.statusCode == 200) {
+        return (jsonDecode(response.body)['runs'] as List<dynamic>?) ?? [];
+      }
+    } catch (e) {
+      debugPrint("Agent runs error: $e");
+    }
+    return [];
+  }
+
+  static Future<Map<String, dynamic>?> addAgentWatch({
+    required String label,
+    double? maxBudget,
+    String? dietary,
+    int maxWalkMinutes = 15,
+    bool autoReserve = false,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/agent/watch'),
+        headers: _headers(),
+        body: jsonEncode({
+          "label": label,
+          "max_budget": maxBudget,
+          "dietary": dietary,
+          "max_walk_minutes": maxWalkMinutes,
+          "auto_reserve": autoReserve,
+        }),
+      );
+      if (response.statusCode == 200) return jsonDecode(response.body);
+    } catch (e) {
+      debugPrint("Agent watch error: $e");
+    }
+    return null;
+  }
+
+  static Future<List<dynamic>> getAgentWatchlist() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/agent/watchlist'), headers: _headers(json: false));
+      if (response.statusCode == 200) {
+        return (jsonDecode(response.body)['watchlist'] as List<dynamic>?) ?? [];
+      }
+    } catch (e) {
+      debugPrint("Agent watchlist error: $e");
+    }
+    return [];
+  }
+
+  static Future<Map<String, dynamic>?> runAgentWatch(int watchId) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/agent/watch/$watchId/run'),
+        headers: _headers(),
+      );
+      if (response.statusCode == 200) return jsonDecode(response.body);
+    } catch (e) {
+      debugPrint("Agent watch run error: $e");
+    }
+    return null;
+  }
+
+  static Future<void> deleteAgentWatch(int watchId) async {
+    try {
+      await http.delete(Uri.parse('$baseUrl/agent/watch/$watchId'), headers: _headers(json: false));
+    } catch (e) {
+      debugPrint("Agent watch delete error: $e");
+    }
   }
 }

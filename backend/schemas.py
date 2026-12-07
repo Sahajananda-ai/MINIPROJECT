@@ -77,6 +77,17 @@ class DealWithVendorResponse(DealResponse):
     class Config:
         from_attributes = True
 
+class VendorReviewCreate(BaseModel):
+    """A verified-customer review of a shop, with the storefront sub-scores."""
+
+    stars: float = Field(..., ge=1, le=5, description="Overall rating, 1–5")
+    collection: Optional[float] = Field(None, ge=1, le=5)
+    quality: Optional[float] = Field(None, ge=1, le=5)
+    variety: Optional[float] = Field(None, ge=1, le=5)
+    quantity: Optional[float] = Field(None, ge=1, le=5)
+    comment: Optional[str] = Field(None, max_length=600)
+
+
 # --- VENDOR LISTING MANAGEMENT ---
 class DealVisibilityUpdate(BaseModel):
     is_active: bool = Field(..., description="true = live in the customer feed, false = paused")

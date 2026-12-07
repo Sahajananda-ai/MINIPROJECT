@@ -128,6 +128,31 @@ class RevenueEntry(Base):
     order = relationship("Order", backref="revenue_entry")
 
 
+class VendorReview(Base):
+    """A customer's rating of one shop, with the four storefront sub-scores.
+
+    The stars are the headline; `collection`, `quality`, `variety` and
+    `quantity` are what the storefront breaks down. A review is written by a
+    verified customer, so `student_id` is always set from the signed token.
+    """
+
+    __tablename__ = "vendor_reviews"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vendor_id = Column(Integer, ForeignKey("vendors.id"), index=True, nullable=False)
+    student_id = Column(Integer, ForeignKey("students.id"), index=True, nullable=False)
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True, nullable=True)
+
+    stars = Column(Float, nullable=False)
+    collection = Column(Float, nullable=True)
+    quality = Column(Float, nullable=True)
+    variety = Column(Float, nullable=True)
+    quantity = Column(Float, nullable=True)
+
+    comment = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class AgentRun(Base):
     """One decision made by the rescue agent, with the full tool trace.
 
